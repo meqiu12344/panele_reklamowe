@@ -1,24 +1,19 @@
 {% extends 'base.html' %}
 {% load static %}
 
-{% block title %}Harmonogram dla {{ stand.name }}{% endblock %}
+{% block title %}Harmonogram – {{ stand.name }}{% endblock %}
 
 {% block extra_css %}
 <style>
-    /* Podstawowy wygląd kalendarza */
+    /* Kalendarz — szklany kontener z wbudowanego systemu (static/base.css) */
     .calendar-container {
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-        color: #333;
-        background-color: #f7f9fb;
-        border-radius: 12px;
-        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.05);
-        padding: 2rem;
-        transition: all 0.3s ease;
+        position: relative;
+        border-radius: var(--radius-lg);
+        padding: clamp(1rem, 2.5vw, 2rem);
         max-width: 1400px;
         margin: 0 auto;
     }
 
-    /* Nagłówek */
     .calendar-header {
         display: flex;
         justify-content: space-between;
@@ -27,164 +22,131 @@
         flex-wrap: wrap;
         gap: 1rem;
     }
-
     .calendar-header h2 {
-        font-size: clamp(1.5rem, 2vw, 2rem);
-        font-weight: 600;
-        color: #1a202c;
+        font-size: clamp(1.35rem, 2vw, 1.75rem);
+        margin: 0;
         text-transform: capitalize;
     }
 
     .nav-button {
-        background-color: #e2e8f0;
-        border: none;
-        padding: 0.6rem 1.2rem;
-        border-radius: 8px;
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        border: 1px solid rgba(255, 255, 255, .8);
+        background: rgba(255, 255, 255, .6);
+        -webkit-backdrop-filter: blur(12px);
+        backdrop-filter: blur(12px);
+        color: var(--ink-2);
+        font-weight: 600;
+        font-size: .8rem;
+        letter-spacing: -.12em;
         cursor: pointer;
-        transition: background-color 0.2s;
-        font-size: clamp(0.85rem, 1vw, 1rem);
-        font-weight: 500;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9), 0 2px 8px -4px rgba(28, 37, 48, .25);
+        transition: background-color .2s var(--ease), transform .15s var(--ease);
     }
+    .nav-button + .nav-button { margin-left: .35rem; }
+    .nav-button:hover { background: rgba(255, 255, 255, .95); color: var(--ink); }
+    .nav-button:active { transform: scale(.94); }
 
-    .nav-button:hover {
-        background-color: #cbd5e0;
-    }
-
-    /* Siatka dni */
     .calendar-grid {
         display: grid;
-        grid-template-columns: repeat(7, 1fr);
-        gap: 0.5rem;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        gap: .5rem;
     }
 
     .day-name {
         text-align: center;
         font-weight: 600;
-        color: #718096;
-        padding: 0.5rem 0;
-        font-size: clamp(0.7rem, 1vw, 0.875rem);
+        color: var(--ink-muted);
+        padding: .5rem 0;
+        font-size: .72rem;
+        text-transform: uppercase;
+        letter-spacing: .06em;
     }
 
     .day-cell {
-        background-color: #ffffff;
-        border-radius: 8px;
         position: relative;
-        min-height: 100px;
+        min-height: 104px;
         display: flex;
         flex-direction: column;
-        align-items: center;
-        border: 1px solid #e2e8f0;
-        transition: transform 0.2s, box-shadow 0.2s;
-        padding: 0.4rem;
+        align-items: stretch;
+        padding: .45rem;
         overflow: hidden;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, .5);
+        border: 1px solid rgba(255, 255, 255, .75);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8);
+        transition: transform .2s var(--ease), box-shadow .2s var(--ease), background-color .2s var(--ease);
     }
-
     .day-cell:hover {
-        transform: translateY(-3px);
-        box-shadow: 0 5px 15px rgba(0, 0, 0, 0.08);
+        background: rgba(255, 255, 255, .78);
+        transform: translateY(-2px);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), 0 10px 24px -12px rgba(28, 37, 48, .3);
     }
 
     .day-number {
-        font-size: clamp(1rem, 1.2vw, 1.25rem);
+        font-size: .9rem;
         font-weight: 600;
-        margin-bottom: 0.3rem;
-        color: #4a5568;
+        margin-bottom: .35rem;
+        padding-left: .2rem;
+        color: var(--ink-2);
     }
 
     .day-cell.other-month {
-        color: #a0aec0;
-        background-color: #f7fafc;
+        background: rgba(255, 255, 255, .18);
+        border-color: transparent;
+        box-shadow: none;
         cursor: not-allowed;
-        opacity: 0.6;
+        opacity: .55;
     }
+    .day-cell.other-month:hover { transform: none; }
 
     .day-cell.today {
-        border-color: #4c51bf;
-        box-shadow: 0 0 0 2px #4c51bf;
+        border-color: rgba(var(--accent-rgb), .5);
+        box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .14), inset 0 1px 0 rgba(255, 255, 255, .9);
+    }
+    .day-cell.today .day-number {
+        align-self: flex-start;
+        min-width: 1.75rem;
+        padding: .1rem .45rem;
+        text-align: center;
+        color: #fff;
+        border-radius: var(--radius-pill);
+        background: var(--accent);
     }
 
-    /* Wydarzenia */
     .event-item {
         width: 100%;
-        background-color: #667eea;
-        color: white;
-        padding: 0.25rem 0.5rem;
-        border-radius: 6px;
-        font-size: clamp(0.65rem, 0.9vw, 0.75rem);
-        margin-bottom: 0.25rem;
+        color: #fff;
+        padding: .22rem .5rem;
+        border-radius: 8px;
+        font-size: .72rem;
+        font-weight: 500;
+        margin-bottom: .25rem;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
-        transition: background-color 0.2s;
         cursor: pointer;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3);
+        transition: filter .2s var(--ease), transform .15s var(--ease);
     }
-
-    .event-item:hover {
-        background-color: #5a67d8;
-    }
-
-    /* Responsywność */
-    @media (max-width: 1024px) {
-        .calendar-container {
-            padding: 1.5rem;
-        }
-        .calendar-grid {
-            gap: 0.4rem;
-        }
-        .day-cell {
-            min-height: 90px;
-        }
-    }
+    .event-item:not([style*="background"]) { background-color: var(--accent); }
+    .event-item:hover { filter: brightness(1.08); transform: translateX(1px); }
 
     @media (max-width: 768px) {
-        .calendar-container {
-            padding: 1rem;
-        }
-        .calendar-header {
-            flex-direction: column;
-            align-items: flex-start;
-        }
-        .calendar-grid {
-            grid-template-columns: repeat(7, minmax(0, 1fr));
-        }
-        .day-cell {
-            min-height: 80px;
-        }
+        .calendar-header { flex-direction: column; align-items: flex-start; }
+        .calendar-grid { gap: .35rem; }
+        .day-cell { min-height: 76px; padding: .3rem; }
     }
-
-    /* Widok tygodniowy na bardzo małych ekranach */
     @media (max-width: 500px) {
-        .calendar-grid {
-            grid-template-columns: repeat(7, 1fr);
-            gap: 0.3rem;
-        }
-        .day-cell {
-            min-height: 60px;
-            padding: 0.25rem;
-        }
-        .day-number {
-            font-size: 0.85rem;
-        }
-        .event-item {
-            font-size: 0.6rem;
-        }
+        .calendar-grid { gap: .25rem; }
+        .day-cell { min-height: 56px; border-radius: 10px; }
+        .day-number { font-size: .78rem; }
+        .event-item { font-size: .6rem; padding: .15rem .3rem; }
     }
-
-    /* Telewizory i duże monitory */
     @media (min-width: 1600px) {
-        .calendar-container {
-            max-width: 90%;
-            padding: 3rem;
-        }
-        .day-cell {
-            min-height: 140px;
-        }
-        .day-number {
-            font-size: 1.5rem;
-        }
-        .event-item {
-            font-size: 1rem;
-        }
+        .day-cell { min-height: 140px; }
+        .event-item { font-size: .85rem; }
     }
 </style>
 {% endblock %}
@@ -231,13 +193,13 @@
                             <input type="checkbox" name="material_ids" value="{{ material.id }}" class="form-check-input me-3">
                             <div class="me-3">
                                 {% if material.material_type == 'image' %}
-                                    <img src="{{ material.file.url }}" class="img-fluid rounded" style="max-width: 100px;" alt="Material image" />
+                                    <img src="{{ material.file_url }}" class="img-fluid rounded" style="max-width: 100px;" alt="Material image" />
                                 {% else %}
                                     <i class="fas fa-film fa-2x text-danger"></i>
                                 {% endif %}
                             </div>
                             <div>
-                                <h6 class="mb-1">{{ material.get_material_type_display }} (ID: {{ material.id }})</h6>
+                                <h6 class="mb-1">{{ material.get_material_type_display }} #{{ material.id }}</h6>
                                 <small>Dodano: {{ material.created_at|date:"d.m.Y" }}</small>
                             </div>
                         </div>
@@ -439,22 +401,22 @@
                     // Format czasów z uwzględnieniem harmonogramu nocnego
                     let timeDisplay = '';
                     if (data.is_overnight) {
-                        timeDisplay = `${data.start_time.substring(0,5)} - ${data.end_time.substring(0,5)} (przez północ)`;
+                        timeDisplay = `${data.start_time.substring(0,5)}–${data.end_time.substring(0,5)} (przez północ)`;
                     } else {
-                        timeDisplay = `${data.start_time.substring(0,5)} - ${data.end_time.substring(0,5)}`;
+                        timeDisplay = `${data.start_time.substring(0,5)}–${data.end_time.substring(0,5)}`;
                     }
 
                     modalBody.innerHTML = `
                         <div>
                             <h5>${data.name}</h5>
                             <hr>
-                            <p><strong>Materiał(y):</strong></p>
+                            <p class="kv"><strong>Materiał(y)</strong></p>
                             ${materialsListHtml}
-                            <p><strong>Okres emisji:</strong> ${startDate} do ${endDate}</p>
-                            <p><strong>Godziny emisji:</strong> ${timeDisplay}</p>
-                            <p><strong>Typ powtarzania:</strong> ${repeatType}</p>
-                            <p><strong>Priorytet:</strong> ${priority}/10</p>
-                            <p><strong>Status:</strong> ${data.is_active ? '<span class="badge bg-success">Aktywny</span>' : '<span class="badge bg-secondary">Nieaktywny</span>'}</p>
+                            <p class="kv"><strong>Okres emisji</strong> ${startDate} do ${endDate}</p>
+                            <p class="kv"><strong>Godziny emisji</strong> ${timeDisplay}</p>
+                            <p class="kv"><strong>Typ powtarzania</strong> ${repeatType}</p>
+                            <p class="kv"><strong>Priorytet</strong> ${priority}/10</p>
+                            <p class="kv"><strong>Status</strong> ${data.is_active ? '<span class="badge bg-success">Aktywny</span>' : '<span class="badge bg-secondary">Nieaktywny</span>'}</p>
                         </div>
                     `;
                 })

@@ -1,27 +1,266 @@
 {% extends 'base.html' %}
 
 {% block title %}
-    {% if form.instance.id %}Edycja materiału{% else %}Nowy materiał{% endif %}
+    {% if form.instance.id %}Edycja materiału{% else %}Nowe materiały{% endif %}
+{% endblock %}
+
+{% block extra_css %}
+<style>
+    .material-form-card { overflow: hidden; }
+    fieldset { min-width: 0; }
+    fieldset:disabled .form-control,
+    fieldset:disabled .form-select,
+    fieldset:disabled .form-check { opacity: .6; }
+
+    /* ---------- Strefa upuszczania plików (dodawanie wielu) ---------- */
+    .dropzone {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: .35rem;
+        width: 100%;
+        padding: 1.75rem 1rem;
+        text-align: center;
+        cursor: pointer;
+        border-radius: var(--radius);
+        border: 1.5px dashed rgba(var(--accent-rgb), .3);
+        background: rgba(255, 255, 255, .4);
+        transition: border-color .2s var(--ease), background-color .2s var(--ease), transform .2s var(--ease);
+    }
+    .dropzone:hover { border-color: rgba(var(--accent-rgb), .55); background: rgba(255, 255, 255, .65); }
+    .dropzone.is-dragover {
+        border-color: var(--accent);
+        background: rgba(var(--accent-rgb), .07);
+        transform: scale(1.01);
+    }
+    .dropzone input[type="file"] {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+        cursor: pointer;
+    }
+    .dropzone-icon {
+        width: 44px;
+        height: 44px;
+        display: grid;
+        place-items: center;
+        border-radius: 14px;
+        color: var(--accent);
+        background: rgba(var(--accent-rgb), .1);
+        margin-bottom: .25rem;
+        transition: transform .3s var(--ease);
+    }
+    .dropzone.is-dragover .dropzone-icon { transform: translateY(-3px); }
+    .dropzone-title { font-weight: 500; color: var(--ink); }
+    .dropzone-title span { color: var(--accent); }
+    .dropzone-hint { font-size: .8rem; color: var(--ink-muted); }
+    fieldset:disabled .dropzone { pointer-events: none; opacity: .6; }
+
+    /* ---------- Lista plików ---------- */
+    .file-list { list-style: none; padding: 0; margin: .75rem 0 0; display: grid; gap: .5rem; }
+    .file-item {
+        display: grid;
+        grid-template-columns: 56px 1fr auto;
+        align-items: center;
+        gap: .8rem;
+        padding: .5rem .6rem .5rem .5rem;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, .55);
+        border: 1px solid var(--glass-divider);
+        animation: rise .25s var(--ease) both;
+        transition: background-color .2s var(--ease), border-color .2s var(--ease);
+    }
+    .file-thumb {
+        width: 56px;
+        height: 40px;
+        border-radius: 9px;
+        overflow: hidden;
+        background: rgba(15, 23, 42, .06);
+        display: grid;
+        place-items: center;
+        color: var(--ink-muted);
+        position: relative;
+    }
+    .file-thumb img, .file-thumb video { width: 100%; height: 100%; object-fit: cover; }
+    .file-thumb .fa-play {
+        position: absolute;
+        font-size: .65rem;
+        color: #fff;
+        filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .5));
+    }
+    .file-body { min-width: 0; }
+    .file-name { font-size: .875rem; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .file-meta { font-size: .76rem; color: var(--ink-muted); display: flex; gap: .4rem; align-items: center; }
+    .file-state { font-variant-numeric: tabular-nums; }
+    .file-bar {
+        height: 3px;
+        margin-top: .35rem;
+        border-radius: 3px;
+        background: rgba(var(--accent-rgb), .1);
+        overflow: hidden;
+        opacity: 0;
+        transition: opacity .2s;
+    }
+    .file-bar span {
+        display: block;
+        height: 100%;
+        width: 0;
+        border-radius: inherit;
+        background: var(--accent);
+        transition: width .2s linear, background-color .2s;
+    }
+    .file-actions { display: flex; gap: .25rem; align-items: center; }
+    .file-icon-btn {
+        width: 30px;
+        height: 30px;
+        border: 0;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        color: var(--ink-muted);
+        background: transparent;
+        transition: background-color .15s, color .15s;
+    }
+    .file-icon-btn:hover { background: rgba(15, 23, 42, .06); color: var(--ink); }
+    .file-retry { display: none; color: var(--accent); }
+    .file-status-icon { display: none; width: 30px; text-align: center; }
+
+    .file-item.is-uploading .file-bar,
+    .file-item.is-waiting .file-bar { opacity: 1; }
+    .file-item.is-waiting .file-bar span { width: 0 !important; }
+    .file-item.is-done .file-bar, .file-item.is-saved .file-bar { opacity: 1; }
+    .file-item.is-done .file-bar span, .file-item.is-saved .file-bar span { width: 100% !important; background: var(--success); }
+    .file-item.is-saved { background: rgba(var(--success-rgb), .05); border-color: rgba(var(--success-rgb), .18); }
+    .file-item.is-saved .file-status-icon { display: block; color: var(--success); }
+    .file-item.is-error, .file-item.is-invalid { background: rgba(var(--danger-rgb), .04); border-color: rgba(var(--danger-rgb), .2); }
+    .file-item.is-error .file-state, .file-item.is-invalid .file-state { color: var(--danger); }
+    .file-item.is-error .file-retry { display: grid; }
+    .file-item.is-uploading .file-state { color: var(--accent); }
+    .file-item.is-saved .file-remove,
+    .file-item.is-uploading .file-remove { display: none; }
+    /* Plik w trakcie wysyłania — delikatne "oddychanie" miniatury */
+    .file-item.is-uploading .file-thumb { animation: breathe 1.6s ease-in-out infinite; }
+    @keyframes breathe { 50% { opacity: .55; } }
+
+    /* ---------- Postęp całej wysyłki ---------- */
+    .bulk-status {
+        display: none;
+        margin-top: 1.25rem;
+        padding: .85rem 1rem;
+        border-radius: var(--radius);
+        background: rgba(255, 255, 255, .55);
+        border: 1px solid var(--glass-divider);
+    }
+    .bulk-status.is-visible { display: block; animation: rise .25s var(--ease) both; }
+    .bulk-status-row { display: flex; justify-content: space-between; gap: 1rem; font-size: .875rem; }
+    .bulk-status-text { font-weight: 500; color: var(--ink); }
+    .bulk-status-pct { color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+    .bulk-bar { height: 6px; margin-top: .6rem; border-radius: 6px; background: rgba(var(--accent-rgb), .1); overflow: hidden; }
+    .bulk-bar span {
+        display: block;
+        height: 100%;
+        width: 0;
+        border-radius: inherit;
+        background: linear-gradient(90deg, var(--accent), #6a90aa);
+        transition: width .3s var(--ease);
+        position: relative;
+    }
+    /* Połysk przesuwający się po pasku — widać, że coś się dzieje, nawet gdy % stoi */
+    .bulk-status.is-working .bulk-bar span::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .6), transparent);
+        animation: shimmer 1.2s linear infinite;
+    }
+    .bulk-status.is-indeterminate .bulk-bar span { width: 100% !important; opacity: .55; }
+    .bulk-status.is-success .bulk-bar span { background: var(--success); }
+    @keyframes shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+
+    /* ---------- Edycja: podgląd i nakładka pojedynczego pliku ---------- */
+    .file-preview {
+        display: none;
+        margin-top: .75rem;
+        padding: .6rem;
+        border-radius: var(--radius);
+        background: rgba(255, 255, 255, .45);
+        border: 1px solid var(--glass-divider);
+        align-items: center;
+        gap: .85rem;
+    }
+    .file-preview.is-visible { display: flex; animation: rise .25s var(--ease) both; }
+    .file-preview-media {
+        width: 96px; height: 60px; flex-shrink: 0;
+        border-radius: 10px; overflow: hidden;
+        background: rgba(15, 23, 42, .06);
+        display: grid; place-items: center; color: var(--ink-muted);
+    }
+    .file-preview-media img, .file-preview-media video { width: 100%; height: 100%; object-fit: cover; }
+    .file-preview-name { font-weight: 500; color: var(--ink); word-break: break-all; font-size: .9rem; }
+    .file-preview-meta { font-size: .8rem; color: var(--ink-muted); }
+
+    .upload-overlay {
+        position: absolute; inset: 0; z-index: 5;
+        display: grid; place-items: center;
+        border-radius: inherit;
+        background: rgba(255, 255, 255, .55);
+        -webkit-backdrop-filter: blur(14px) saturate(160%);
+        backdrop-filter: blur(14px) saturate(160%);
+        opacity: 0; visibility: hidden;
+        transition: opacity .3s var(--ease), visibility .3s;
+    }
+    .upload-overlay.is-active { opacity: 1; visibility: visible; }
+    .upload-box { text-align: center; max-width: 320px; padding: 1.5rem; }
+    .upload-ring { position: relative; width: 112px; height: 112px; margin: 0 auto 1.1rem; }
+    .upload-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+    .upload-ring circle { fill: none; stroke-width: 6; }
+    .upload-ring .ring-track { stroke: rgba(var(--accent-rgb), .12); }
+    .upload-ring .ring-bar {
+        stroke: var(--accent); stroke-linecap: round;
+        stroke-dasharray: 301.6; stroke-dashoffset: 301.6;
+        transition: stroke-dashoffset .25s linear;
+        filter: drop-shadow(0 2px 6px rgba(var(--accent-rgb), .35));
+    }
+    .upload-ring-value {
+        position: absolute; inset: 0; display: grid; place-items: center;
+        font-size: 1.35rem; font-weight: 650; letter-spacing: -.03em;
+        color: var(--ink); font-variant-numeric: tabular-nums;
+    }
+    .upload-ring.is-indeterminate svg { animation: ring-spin 1s linear infinite; }
+    .upload-ring.is-indeterminate .ring-bar { stroke-dashoffset: 226 !important; transition: none; }
+    .upload-ring.is-done .ring-bar { stroke: var(--success); stroke-dashoffset: 0 !important; }
+    .upload-ring.is-error .ring-bar { stroke: var(--danger); }
+    @keyframes ring-spin { to { transform: rotate(270deg); } }
+    .upload-stage { font-weight: 600; color: var(--ink); margin-bottom: .2rem; }
+    .upload-detail { font-size: .85rem; color: var(--ink-muted); min-height: 1.3em; word-break: break-all; }
+    .upload-error { display: none; margin-top: 1rem; }
+    .upload-error.is-visible { display: block; }
+</style>
 {% endblock %}
 
 {% block content %}
 <div class="container">
     <div class="row">
         <div class="col-lg-8 mx-auto">
-            <div class="card">
+            <div class="card material-form-card">
                 <div class="card-header">
                     <h3>
                         {% if form.instance.id %}
                             Edycja materiału
                         {% else %}
-                            Nowy materiał reklamowy
+                            Nowe materiały reklamowe
                         {% endif %}
                     </h3>
                 </div>
                 <div class="card-body">
-                    <form method="post" enctype="multipart/form-data">
+                    <form method="post" enctype="multipart/form-data" id="materialForm"
+                          data-signature-url="{% url 'material-upload-signature' %}"
+                          {% if not form.instance.id %}data-bulk-url="{% url 'material-bulk-create' %}"{% endif %}>
                         {% csrf_token %}
-                        
+                        {{ form.cloudinary_upload }}
+                        <fieldset id="materialFields">
+
                         <div class="mb-3">
                             <label for="{{ form.stand.id_for_label }}" class="form-label">Stoisko</label>
                             {{ form.stand }}
@@ -29,25 +268,56 @@
                                 <div class="text-danger">{{ form.stand.errors }}</div>
                             {% endif %}
                         </div>
-                        
-                        <div class="mb-3">
-                            <label for="{{ form.material_type.id_for_label }}" class="form-label">Typ materiału</label>
-                            {{ form.material_type }}
-                            {% if form.material_type.errors %}
-                                <div class="text-danger">{{ form.material_type.errors }}</div>
-                            {% endif %}
-                        </div>
-                        
-                        <div class="mb-3">
-                            <label for="{{ form.file.id_for_label }}" class="form-label">Plik</label>
-                            {{ form.file }}
-                            <div class="form-text" id="file-help">
-                                Dozwolone formaty: jpg, jpeg, png, gif, mp4, avi, mov
+
+                        {% if form.instance.id %}
+                            <div class="mb-3">
+                                <label for="{{ form.material_type.id_for_label }}" class="form-label">Typ materiału</label>
+                                {{ form.material_type }}
+                                {% if form.material_type.errors %}
+                                    <div class="text-danger">{{ form.material_type.errors }}</div>
+                                {% endif %}
                             </div>
-                            {% if form.file.errors %}
-                                <div class="text-danger">{{ form.file.errors }}</div>
-                            {% endif %}
-                        </div>
+
+                            <div class="mb-3">
+                                <label for="{{ form.file.id_for_label }}" class="form-label">Zmień plik (opcjonalnie)</label>
+                                {{ form.file }}
+                                <div class="form-text" id="file-help">
+                                    Dozwolone formaty: jpg, jpeg, png, mp4, webm, mov, avi, mkv
+                                </div>
+                                <div class="file-preview" id="filePreview" aria-live="polite">
+                                    <div class="file-preview-media" id="filePreviewMedia"></div>
+                                    <div>
+                                        <div class="file-preview-name" id="filePreviewName"></div>
+                                        <div class="file-preview-meta" id="filePreviewMeta"></div>
+                                    </div>
+                                </div>
+                                {% if form.file.errors %}
+                                    <div class="text-danger">{{ form.file.errors }}</div>
+                                {% endif %}
+                            </div>
+                        {% else %}
+                            {# Bez JavaScriptu: zwykły formularz pojedynczego pliku z wyborem typu #}
+                            <noscript>
+                                <div class="mb-3">
+                                    <label for="{{ form.material_type.id_for_label }}" class="form-label">Typ materiału</label>
+                                    {{ form.material_type }}
+                                </div>
+                            </noscript>
+
+                            <div class="mb-3">
+                                <span class="form-label d-block">Pliki</span>
+                                <label class="dropzone" id="dropzone">
+                                    {{ form.file }}
+                                    <span class="dropzone-icon"><i class="fas fa-cloud-arrow-up"></i></span>
+                                    <span class="dropzone-title">Przeciągnij pliki tutaj lub <span>wybierz z dysku</span></span>
+                                    <span class="dropzone-hint">JPG, PNG, MP4, WEBM, MOV, AVI, MKV · możesz wybrać kilka naraz</span>
+                                </label>
+                                <ul class="file-list" id="fileList" aria-live="polite"></ul>
+                                {% if form.file.errors %}
+                                    <div class="text-danger">{{ form.file.errors }}</div>
+                                {% endif %}
+                            </div>
+                        {% endif %}
 
                         <div class="mb-3">
                             <div class="form-check">
@@ -71,20 +341,20 @@
                                 <div class="text-danger">{{ form.expires_at.errors }}</div>
                             {% endif %}
                         </div>
-                        
+
                         {% if form.instance.file %}
                             <div class="mb-3">
-                                <label class="form-label">Podgląd:</label>
-                                <div class="border p-2" style="max-height:300px; overflow:hidden; text-align:center;">
+                                <label class="form-label">Aktualny plik:</label>
+                                <div class="border p-2 rounded" style="max-height:300px; overflow:hidden; text-align:center;">
                                     {% if form.instance.material_type == 'image' %}
-                                        <img src="{{ form.instance.file.url }}" alt="Podgląd" style="max-height:280px; max-width:100%;">
+                                        <img src="{{ form.instance.file_url }}" alt="Podgląd" style="max-height:280px; max-width:100%;">
                                     {% else %}
-                                        <video src="{{ form.instance.file.url }}" controls style="max-height:280px; max-width:100%;"></video>
+                                        <video src="{{ form.instance.file_url }}" controls style="max-height:280px; max-width:100%;"></video>
                                     {% endif %}
                                 </div>
                             </div>
                         {% endif %}
-                        
+
                         <div class="mb-3">
                             <label for="{{ form.status.id_for_label }}" class="form-label">Status</label>
                             {{ form.status }}
@@ -92,25 +362,62 @@
                                 <div class="text-danger">{{ form.status.errors }}</div>
                             {% endif %}
                         </div>
-                        
+
                         <div class="mb-3">
                             <label for="{{ form.duration.id_for_label }}" class="form-label">Czas wyświetlania (sekundy)</label>
                             {{ form.duration }}
+                            {% if not form.instance.id %}
+                                <div class="form-text">Ustawienia powyżej dotyczą wszystkich dodawanych plików. Każdy materiał możesz później edytować osobno.</div>
+                            {% endif %}
                             {% if form.duration.errors %}
                                 <div class="text-danger">{{ form.duration.errors }}</div>
                             {% endif %}
                         </div>
-                        
+
+                        </fieldset>
+
+                        {% if not form.instance.id %}
+                            <div class="bulk-status" id="bulkStatus" role="status" aria-live="polite">
+                                <div class="bulk-status-row">
+                                    <span class="bulk-status-text" id="bulkStatusText"></span>
+                                    <span class="bulk-status-pct" id="bulkStatusPct"></span>
+                                </div>
+                                <div class="bulk-bar"><span id="bulkBar"></span></div>
+                            </div>
+                            <div class="alert alert-danger mt-3 mb-0 d-none" id="bulkError"></div>
+                        {% endif %}
+
                         <div class="d-flex justify-content-between mt-4">
-                            <a href="{% if form.instance.id %}{% url 'stand-materials' pk=form.instance.stand.id %}{% else %}{% url 'stand-materials' pk=form.initial.stand.id %}{% endif %}" class="btn btn-outline-secondary">
+                            <a href="{% if form.instance.id %}{% url 'stand-materials' pk=form.instance.stand.id %}{% elif form.initial.stand %}{% url 'stand-materials' pk=form.initial.stand.id %}{% else %}{% url 'dashboard' %}{% endif %}" class="btn btn-outline-secondary" id="materialCancel">
                                 Anuluj
                             </a>
-                            <button type="submit" class="btn btn-primary">
-                                {% if form.instance.id %}Zapisz zmiany{% else %}Dodaj materiał{% endif %}
+                            <button type="submit" class="btn btn-primary" id="materialSubmit">
+                                {% if form.instance.id %}Zapisz zmiany{% else %}Dodaj materiały{% endif %}
                             </button>
                         </div>
                     </form>
                 </div>
+
+                {% if form.instance.id %}
+                <!-- Nakładka postępu wysyłania (edycja — pojedynczy plik) -->
+                <div class="upload-overlay" id="uploadOverlay" role="status" aria-live="polite" aria-hidden="true">
+                    <div class="upload-box">
+                        <div class="upload-ring" id="uploadRing">
+                            <svg viewBox="0 0 112 112" aria-hidden="true">
+                                <circle class="ring-track" cx="56" cy="56" r="48"></circle>
+                                <circle class="ring-bar" id="uploadRingBar" cx="56" cy="56" r="48"></circle>
+                            </svg>
+                            <div class="upload-ring-value" id="uploadPercent">0%</div>
+                        </div>
+                        <div class="upload-stage" id="uploadStage">Przygotowanie…</div>
+                        <div class="upload-detail" id="uploadDetail"></div>
+                        <div class="upload-error" id="uploadError">
+                            <div class="alert alert-danger text-start mb-3" id="uploadErrorText"></div>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" id="uploadErrorClose">Wróć do formularza</button>
+                        </div>
+                    </div>
+                </div>
+                {% endif %}
             </div>
         </div>
     </div>
@@ -118,49 +425,554 @@
 {% endblock %}
 
 {% block extra_js %}
-
 <script>
+    // Pole daty wygaśnięcia widoczne tylko, gdy materiał nie jest bezterminowy
     $(function() {
         const neverExpiresCheckbox = $('#{{ form.never_expires.id_for_label }}');
         const expiresAtContainer = $('#expires-at-container');
         const expiresAtInput = $('#{{ form.expires_at.id_for_label }}');
-        
+
         function toggleExpirationField() {
-            if (neverExpiresCheckbox.is(':checked')) {
-                expiresAtContainer.hide();
-                expiresAtInput.prop('required', false);
-            } else {
-                expiresAtContainer.show();
-                expiresAtInput.prop('required', true);
-            }
+            const never = neverExpiresCheckbox.is(':checked');
+            expiresAtContainer.toggle(!never);
+            expiresAtInput.prop('required', !never);
         }
-        
-        // Inicjalizacja
+
         toggleExpirationField();
-        
-        // Obsługa zmian
         neverExpiresCheckbox.change(toggleExpirationField);
     });
 </script>
 <script>
-    // Dynamicznie aktualizuj podpowiedzi dotyczące formatu pliku
+    // Wspólne narzędzia wysyłki bezpośrednio do Cloudinary (podpis z serwera, wysyłka w częściach)
+    window.InterAdsUpload = (function () {
+        const CHUNK_SIZE = 20 * 1024 * 1024;  // Cloudinary: części ≥ 5 MB (poza ostatnią)
+        const FORMATS = { image: ['jpg', 'jpeg', 'png'], video: ['mp4', 'webm', 'mov', 'avi', 'mkv'] };
+
+        function kindOf(file) {
+            const ext = (file.name.split('.').pop() || '').toLowerCase();
+            if (FORMATS.image.indexOf(ext) !== -1) return 'image';
+            if (FORMATS.video.indexOf(ext) !== -1) return 'video';
+            return null;
+        }
+
+        function formatSize(bytes) {
+            if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+            return (bytes / (1024 * 1024)).toFixed(1).replace('.', ',') + ' MB';
+        }
+
+        function getSignature(form, resourceType) {
+            const body = new FormData();
+            body.append('resource_type', resourceType);
+            body.append('csrfmiddlewaretoken', form.querySelector('[name=csrfmiddlewaretoken]').value);
+            return fetch(form.dataset.signatureUrl, { method: 'POST', body: body, credentials: 'same-origin' })
+                .then(function (r) {
+                    return r.json().catch(function () { return {}; }).then(function (data) {
+                        if (!r.ok || !data.upload_url) throw new Error(data.message || 'Brak uprawnień do przesyłania plików.');
+                        return data;
+                    });
+                });
+        }
+
+        function sendPart(sig, blob, fileName, range, uploadId, onProgress) {
+            return new Promise(function (resolve, reject) {
+                const xhr = new XMLHttpRequest();
+                const body = new FormData();
+                Object.keys(sig.params).forEach(function (k) { body.append(k, sig.params[k]); });
+                body.append('api_key', sig.api_key);
+                body.append('file', blob, fileName);
+
+                xhr.open('POST', sig.upload_url);
+                if (range) {
+                    xhr.setRequestHeader('X-Unique-Upload-Id', uploadId);
+                    xhr.setRequestHeader('Content-Range', 'bytes ' + range.start + '-' + (range.end - 1) + '/' + range.total);
+                }
+                xhr.upload.onprogress = function (e) {
+                    if (e.lengthComputable) onProgress(e.loaded / e.total);
+                };
+                xhr.onload = function () {
+                    let data = {};
+                    try { data = JSON.parse(xhr.responseText); } catch (err) { /* ignoruj */ }
+                    if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+                    else reject(new Error((data.error && data.error.message) || 'Serwer plików odrzucił przesyłanie (' + xhr.status + ').'));
+                };
+                xhr.onerror = function () { reject(new Error('Błąd połączenia. Sprawdź internet i spróbuj ponownie.')); };
+                xhr.send(body);
+            });
+        }
+
+        function uploadFile(sig, file, onProgress) {
+            if (file.size <= CHUNK_SIZE) return sendPart(sig, file, file.name, null, null, onProgress);
+            const uploadId = 'ia-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+            let start = 0;
+            function next() {
+                const end = Math.min(start + CHUNK_SIZE, file.size);
+                const partStart = start;
+                return sendPart(sig, file.slice(partStart, end), file.name,
+                    { start: partStart, end: end, total: file.size }, uploadId,
+                    function (f) { onProgress((partStart + f * (end - partStart)) / file.size); }
+                ).then(function (result) {
+                    start = end;
+                    return start < file.size ? next() : result;
+                });
+            }
+            return next();
+        }
+
+        // Dane, które serwer weryfikuje (podpis Cloudinary)
+        function signedResult(result, name) {
+            if (!result || !result.public_id || !result.signature) throw new Error('Nieoczekiwana odpowiedź serwera plików.');
+            return {
+                public_id: result.public_id, version: result.version, signature: result.signature,
+                resource_type: result.resource_type, format: result.format, name: name
+            };
+        }
+
+        return { kindOf: kindOf, formatSize: formatSize, getSignature: getSignature, uploadFile: uploadFile, signedResult: signedResult };
+    })();
+</script>
+
+{% if form.instance.id %}
+<script>
+    // ===== Edycja: opcjonalna zmiana pliku, podgląd i nakładka z pierścieniem postępu =====
     $(function() {
+        const U = window.InterAdsUpload;
+        const form = document.getElementById('materialForm');
+        const fileInput = document.getElementById('{{ form.file.id_for_label }}');
+        const hidden = document.getElementById('{{ form.cloudinary_upload.id_for_label }}');
         const materialTypeSelect = $('#{{ form.material_type.id_for_label }}');
         const fileHelp = $('#file-help');
-        
+        const overlay = document.getElementById('uploadOverlay');
+        const ring = document.getElementById('uploadRing');
+        const ringBar = document.getElementById('uploadRingBar');
+        const percentEl = document.getElementById('uploadPercent');
+        const stageEl = document.getElementById('uploadStage');
+        const detailEl = document.getElementById('uploadDetail');
+        const errorBox = document.getElementById('uploadError');
+        const RING_LENGTH = 301.6;
+        let previewUrl = null;
+        let uploading = false;
+
         function updateFileHelp() {
-            if (materialTypeSelect.val() === 'image') {
-                fileHelp.text('Dozwolone formaty obrazów: jpg, jpeg, png, gif');
-            } else {
-                fileHelp.text('Dozwolone formaty wideo: mp4, avi, mov');
-            }
+            fileHelp.text(materialTypeSelect.val() === 'image'
+                ? 'Dozwolone formaty obrazów: jpg, jpeg, png'
+                : 'Dozwolone formaty wideo: mp4, webm, mov, avi, mkv');
         }
-        
-        // Aktualizuj przy zmianie
+
+        function showPreview(file) {
+            const $box = $('#filePreview');
+            const $media = $('#filePreviewMedia').empty();
+            if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+            if (!file) { $box.removeClass('is-visible'); return; }
+            const kind = U.kindOf(file);
+            previewUrl = URL.createObjectURL(file);
+            if (kind === 'video') $('<video muted playsinline preload="metadata">').attr('src', previewUrl).appendTo($media);
+            else if (kind === 'image') $('<img alt="">').attr('src', previewUrl).appendTo($media);
+            else $media.html('<i class="fas fa-file"></i>');
+            $('#filePreviewName').text(file.name);
+            $('#filePreviewMeta').text((kind === 'video' ? 'Film' : 'Obraz') + ' · ' + U.formatSize(file.size));
+            $box.addClass('is-visible');
+            if (kind) materialTypeSelect.val(kind).trigger('change');
+        }
+
         materialTypeSelect.on('change', updateFileHelp);
-        
-        // Aktualizuj na start
+        fileInput.addEventListener('change', function () { showPreview(fileInput.files[0]); });
         updateFileHelp();
+
+        function setProgress(fraction) {
+            const pct = Math.min(100, Math.max(0, Math.round(fraction * 100)));
+            ring.classList.remove('is-indeterminate');
+            ringBar.style.strokeDashoffset = RING_LENGTH * (1 - pct / 100);
+            percentEl.textContent = pct + '%';
+        }
+
+        function setStage(stage, detail, opts) {
+            opts = opts || {};
+            stageEl.textContent = stage;
+            if (detail !== undefined) detailEl.textContent = detail;
+            ring.classList.toggle('is-indeterminate', !!opts.indeterminate);
+            ring.classList.toggle('is-error', !!opts.error);
+            if (opts.indeterminate) percentEl.innerHTML = '<i class="fas fa-cloud-arrow-up" style="font-size:1.4rem;color:var(--accent)"></i>';
+            if (opts.error) percentEl.innerHTML = '<i class="fas fa-xmark" style="font-size:1.6rem;color:var(--danger)"></i>';
+        }
+
+        function openOverlay() {
+            errorBox.classList.remove('is-visible');
+            overlay.classList.add('is-active');
+            overlay.setAttribute('aria-hidden', 'false');
+        }
+
+        document.getElementById('uploadErrorClose').addEventListener('click', function () {
+            overlay.classList.remove('is-active');
+            overlay.setAttribute('aria-hidden', 'true');
+        });
+
+        form.addEventListener('submit', function (e) {
+            const file = fileInput.files && fileInput.files[0];
+            if (!file) {
+                openOverlay();
+                setStage('Zapisywanie…', '', { indeterminate: true });
+                return;
+            }
+            e.preventDefault();
+            if (uploading) return;
+            uploading = true;
+            const kind = U.kindOf(file) || 'image';
+            openOverlay();
+            setProgress(0);
+            setStage('Przygotowanie…', file.name + ' · ' + U.formatSize(file.size));
+
+            U.getSignature(form, kind)
+                .then(function (sig) {
+                    setStage('Przesyłanie pliku', file.name + ' · ' + U.formatSize(file.size));
+                    return U.uploadFile(sig, file, function (fraction) {
+                        setProgress(fraction);
+                        if (fraction >= 1) setStage('Kończenie przesyłania…', undefined, { indeterminate: true });
+                    });
+                })
+                .then(function (result) {
+                    hidden.value = JSON.stringify(U.signedResult(result, file.name));
+                    setStage('Zapisywanie materiału…', '', { indeterminate: true });
+                    fileInput.value = '';  // plik jest już w Cloudinary — nie wysyłamy go drugi raz
+                    uploading = false;
+                    HTMLFormElement.prototype.submit.call(form);
+                })
+                .catch(function (err) {
+                    uploading = false;
+                    setStage('Nie udało się przesłać pliku', '', { error: true });
+                    document.getElementById('uploadErrorText').textContent = err.message || 'Wystąpił nieoczekiwany błąd.';
+                    errorBox.classList.add('is-visible');
+                });
+        });
+
+        window.addEventListener('beforeunload', function (e) {
+            if (uploading) { e.preventDefault(); e.returnValue = ''; }
+        });
     });
 </script>
+{% else %}
+<script>
+    // ===== Dodawanie: wiele plików naraz, po 3 równolegle, jeden zapis zbiorczy =====
+    (function () {
+        const U = window.InterAdsUpload;
+        const form = document.getElementById('materialForm');
+        const fields = document.getElementById('materialFields');
+        const input = document.getElementById('{{ form.file.id_for_label }}');
+        const dropzone = document.getElementById('dropzone');
+        const list = document.getElementById('fileList');
+        const submitBtn = document.getElementById('materialSubmit');
+        const statusBox = document.getElementById('bulkStatus');
+        const statusText = document.getElementById('bulkStatusText');
+        const statusPct = document.getElementById('bulkStatusPct');
+        const bar = document.getElementById('bulkBar');
+        const errorBox = document.getElementById('bulkError');
+        const MAX_PARALLEL = 3;
+        const MAX_FILES = 50;
+
+        if (!form || !input || !window.FormData || !window.XMLHttpRequest || !window.fetch) return;
+
+        input.multiple = true;
+        input.removeAttribute('required');
+
+        let items = [];
+        let busy = false;
+        let nextId = 1;
+        let redirectUrl = null;
+
+        function plural(n) {
+            const mod10 = n % 10, mod100 = n % 100;
+            if (n === 1) return 'materiał';
+            if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'materiały';
+            return 'materiałów';
+        }
+
+        function escapeHtml(s) {
+            return s.replace(/[&<>"']/g, function (c) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+            });
+        }
+
+        // ---------- Lista plików ----------
+        function addFiles(fileList) {
+            hideError();
+            const existing = new Set(items.map(function (i) { return i.file.name + '|' + i.file.size + '|' + i.file.lastModified; }));
+            let skipped = 0;
+            Array.prototype.forEach.call(fileList, function (file) {
+                const key = file.name + '|' + file.size + '|' + file.lastModified;
+                if (existing.has(key)) return;
+                if (items.filter(function (i) { return i.state !== 'saved'; }).length >= MAX_FILES) { skipped++; return; }
+                existing.add(key);
+                const kind = U.kindOf(file);
+                const item = { id: nextId++, file: file, kind: kind, state: kind ? 'queued' : 'invalid', progress: 0, result: null, error: kind ? '' : 'Nieobsługiwany format' };
+                items.push(item);
+                renderItem(item);
+            });
+            if (skipped) showError('Jednorazowo można dodać maksymalnie ' + MAX_FILES + ' plików. Pominięto: ' + skipped + '.');
+            updateSummary();
+        }
+
+        function renderItem(item) {
+            const li = document.createElement('li');
+            li.className = 'file-item';
+            li.innerHTML =
+                '<div class="file-thumb"></div>' +
+                '<div class="file-body">' +
+                    '<div class="file-name" title="' + escapeHtml(item.file.name) + '">' + escapeHtml(item.file.name) + '</div>' +
+                    '<div class="file-meta"><span>' + (item.kind === 'video' ? 'Film' : item.kind === 'image' ? 'Obraz' : 'Plik') +
+                    ' · ' + U.formatSize(item.file.size) + '</span><span>·</span><span class="file-state"></span></div>' +
+                    '<div class="file-bar"><span></span></div>' +
+                '</div>' +
+                '<div class="file-actions">' +
+                    '<button type="button" class="file-icon-btn file-retry" title="Ponów"><i class="fas fa-rotate-right"></i></button>' +
+                    '<button type="button" class="file-icon-btn file-remove" title="Usuń z listy"><i class="fas fa-xmark"></i></button>' +
+                    '<span class="file-status-icon"><i class="fas fa-circle-check"></i></span>' +
+                '</div>';
+
+            const thumb = li.querySelector('.file-thumb');
+            if (item.kind) {
+                item.previewUrl = URL.createObjectURL(item.file);
+                if (item.kind === 'image') {
+                    const img = document.createElement('img');
+                    img.alt = '';
+                    img.src = item.previewUrl;
+                    thumb.appendChild(img);
+                } else {
+                    const v = document.createElement('video');
+                    v.muted = true; v.playsInline = true; v.preload = 'metadata';
+                    v.src = item.previewUrl + '#t=0.1';
+                    thumb.appendChild(v);
+                    thumb.insertAdjacentHTML('beforeend', '<i class="fas fa-play"></i>');
+                }
+            } else {
+                thumb.innerHTML = '<i class="fas fa-file-circle-exclamation"></i>';
+            }
+
+            li.querySelector('.file-remove').addEventListener('click', function () {
+                if (busy) return;
+                if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+                items = items.filter(function (i) { return i !== item; });
+                li.style.transition = 'opacity .2s, transform .2s';
+                li.style.opacity = '0';
+                li.style.transform = 'translateX(8px)';
+                setTimeout(function () { li.remove(); }, 200);
+                updateSummary();
+            });
+            li.querySelector('.file-retry').addEventListener('click', function () {
+                if (busy) return;
+                item.state = 'queued';
+                item.error = '';
+                updateItem(item);
+                form.requestSubmit ? form.requestSubmit(submitBtn) : submitBtn.click();
+            });
+
+            item.el = li;
+            list.appendChild(li);
+            updateItem(item);
+        }
+
+        const STATE_TEXT = {
+            queued: 'Gotowy do wysłania',
+            waiting: 'W kolejce…',
+            uploading: '',
+            done: 'Przesłano',
+            saved: 'Dodano',
+        };
+
+        function updateItem(item) {
+            const li = item.el;
+            li.className = 'file-item is-' + item.state;
+            const stateEl = li.querySelector('.file-state');
+            if (item.state === 'uploading') stateEl.textContent = 'Przesyłanie ' + Math.round(item.progress * 100) + '%';
+            else if (item.state === 'error' || item.state === 'invalid') stateEl.textContent = item.error;
+            else stateEl.textContent = STATE_TEXT[item.state] || '';
+            li.querySelector('.file-bar span').style.width = Math.round(item.progress * 100) + '%';
+        }
+
+        function updateSummary() {
+            const toSend = items.filter(function (i) { return ['queued', 'error', 'done'].indexOf(i.state) !== -1; }).length;
+            if (!busy) {
+                submitBtn.disabled = toSend === 0;
+                submitBtn.textContent = toSend ? 'Dodaj ' + toSend + ' ' + plural(toSend) : 'Dodaj materiały';
+            }
+        }
+
+        // ---------- Przeciąganie plików ----------
+        ['dragenter', 'dragover'].forEach(function (ev) {
+            dropzone.addEventListener(ev, function (e) { e.preventDefault(); if (!busy) dropzone.classList.add('is-dragover'); });
+        });
+        ['dragleave', 'dragend', 'drop'].forEach(function (ev) {
+            dropzone.addEventListener(ev, function (e) {
+                if (ev === 'dragleave' && dropzone.contains(e.relatedTarget)) return;
+                dropzone.classList.remove('is-dragover');
+            });
+        });
+        dropzone.addEventListener('drop', function (e) {
+            e.preventDefault();
+            if (!busy && e.dataTransfer && e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
+        });
+        // Upuszczenie pliku obok strefy nie powinno otwierać go w przeglądarce
+        window.addEventListener('dragover', function (e) { e.preventDefault(); });
+        window.addEventListener('drop', function (e) { e.preventDefault(); });
+
+        input.addEventListener('change', function () {
+            addFiles(input.files);
+            input.value = '';  // pliki trzymamy w pamięci; ten sam plik można dodać ponownie po usunięciu
+        });
+
+        // ---------- Postęp ----------
+        function showStatus(text, fraction, mode) {
+            statusBox.classList.add('is-visible');
+            statusBox.classList.toggle('is-working', mode === 'working' || mode === 'indeterminate');
+            statusBox.classList.toggle('is-indeterminate', mode === 'indeterminate');
+            statusBox.classList.toggle('is-success', mode === 'success');
+            statusText.textContent = text;
+            statusPct.textContent = (fraction == null || mode === 'indeterminate') ? '' : Math.round(fraction * 100) + '%';
+            if (fraction != null) bar.style.width = Math.round(fraction * 100) + '%';
+        }
+
+        function showError(msg, level) {
+            errorBox.textContent = msg;
+            errorBox.classList.toggle('alert-danger', level !== 'warning');
+            errorBox.classList.toggle('alert-warning', level === 'warning');
+            errorBox.classList.remove('d-none');
+        }
+
+        function hideError() { errorBox.classList.add('d-none'); }
+
+        function setBusy(value) {
+            busy = value;
+            fields.disabled = value;
+            submitBtn.disabled = value;
+            if (value) submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Dodawanie…';
+            else updateSummary();
+        }
+
+        // ---------- Wysyłka ----------
+        function uploadAll(batch) {
+            const signatures = {};
+            function sigFor(kind) {
+                if (!signatures[kind]) signatures[kind] = U.getSignature(form, kind);
+                return signatures[kind];
+            }
+            let finished = 0;
+            function refresh() {
+                const progress = batch.reduce(function (sum, i) { return sum + i.progress; }, 0) / batch.length;
+                showStatus('Przesyłanie ' + Math.min(finished + 1, batch.length) + ' z ' + batch.length, progress, 'working');
+            }
+
+            batch.forEach(function (i) { i.state = 'waiting'; i.progress = 0; i.error = ''; updateItem(i); });
+            refresh();
+
+            let cursor = 0;
+            function worker() {
+                if (cursor >= batch.length) return Promise.resolve();
+                const item = batch[cursor++];
+                item.state = 'uploading';
+                updateItem(item);
+                return sigFor(item.kind)
+                    .then(function (sig) {
+                        return U.uploadFile(sig, item.file, function (f) {
+                            item.progress = Math.min(f, 0.99);
+                            updateItem(item);
+                            refresh();
+                        });
+                    })
+                    .then(function (result) {
+                        item.result = U.signedResult(result, item.file.name);
+                        item.progress = 1;
+                        item.state = 'done';
+                    })
+                    .catch(function (err) {
+                        item.progress = 0;
+                        item.state = 'error';
+                        item.error = err.message || 'Błąd przesyłania';
+                    })
+                    .then(function () {
+                        finished++;
+                        updateItem(item);
+                        refresh();
+                        return worker();
+                    });
+            }
+            const workers = [];
+            for (let w = 0; w < Math.min(MAX_PARALLEL, batch.length); w++) workers.push(worker());
+            return Promise.all(workers);
+        }
+
+        function saveUploaded(settings) {
+            const ready = items.filter(function (i) { return i.state === 'done'; });
+            if (!ready.length) return Promise.resolve(0);
+            showStatus('Zapisywanie ' + ready.length + ' ' + plural(ready.length) + '…', 1, 'indeterminate');
+
+            const body = new FormData();
+            settings.forEach(function (value, key) { body.append(key, value); });
+            body.append('uploads', JSON.stringify(ready.map(function (i) { return i.result; })));
+
+            return fetch(form.dataset.bulkUrl, { method: 'POST', body: body, credentials: 'same-origin' })
+                .then(function (r) {
+                    return r.json().catch(function () { return {}; }).then(function (data) {
+                        if (!r.ok || data.status !== 'success') throw new Error(data.message || 'Nie udało się zapisać materiałów.');
+                        ready.forEach(function (i) { i.state = 'saved'; updateItem(i); });
+                        redirectUrl = data.redirect_url;
+                        return ready.length;
+                    });
+                });
+        }
+
+        form.addEventListener('submit', function (e) {
+            e.preventDefault();
+            if (busy) return;
+            hideError();
+
+            const batch = items.filter(function (i) { return i.state === 'queued' || i.state === 'error'; });
+            const alreadyUploaded = items.some(function (i) { return i.state === 'done'; });
+            if (!batch.length && !alreadyUploaded) {
+                showError(items.length ? 'Brak plików do wysłania. Usuń pliki z błędem formatu albo dodaj nowe.' : 'Dodaj co najmniej jeden plik.');
+                return;
+            }
+
+            // Wspólne ustawienia zapamiętujemy przed zablokowaniem pól (wyłączone pola nie trafiają do FormData)
+            const settings = new FormData(form);
+            settings.delete('file');
+            settings.delete('cloudinary_upload');
+
+            setBusy(true);
+            (batch.length ? uploadAll(batch) : Promise.resolve())
+                .then(function () { return saveUploaded(settings); })
+                .then(function () {
+                    const failed = items.filter(function (i) { return i.state === 'error'; }).length;
+                    const saved = items.filter(function (i) { return i.state === 'saved'; }).length;
+                    if (!failed && redirectUrl) {
+                        showStatus('Gotowe! Dodano ' + saved + ' ' + plural(saved) + '.', 1, 'success');
+                        busy = false;
+                        setTimeout(function () { window.location.href = redirectUrl; }, 700);
+                        return;
+                    }
+                    setBusy(false);
+                    if (failed) {
+                        showStatus((saved ? 'Dodano ' + saved + ' ' + plural(saved) + '. ' : '') +
+                            'Nie udało się przesłać: ' + failed + '.', saved / (saved + failed), null);
+                        showError('Kliknij „Ponów” przy pliku z błędem albo usuń go z listy.' +
+                            (redirectUrl ? ' Pozostałe materiały są już zapisane.' : ''), saved ? 'warning' : 'danger');
+                        if (redirectUrl) {
+                            document.getElementById('materialCancel').textContent = 'Przejdź do materiałów';
+                            document.getElementById('materialCancel').href = redirectUrl;
+                        }
+                    }
+                })
+                .catch(function (err) {
+                    // Np. błąd ustawień (data wygaśnięcia) — przesłane pliki zostają, poprawka nie wymaga ponownej wysyłki
+                    setBusy(false);
+                    statusBox.classList.remove('is-working', 'is-indeterminate');
+                    showError(err.message);
+                });
+        });
+
+        window.addEventListener('beforeunload', function (e) {
+            if (busy) { e.preventDefault(); e.returnValue = ''; }
+        });
+
+        updateSummary();
+    })();
+</script>
+{% endif %}
 {% endblock %}

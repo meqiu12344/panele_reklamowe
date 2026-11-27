@@ -40,11 +40,11 @@ class Department(models.Model):
 
 class Stand(models.Model):
     ANIMATION_CHOICES = (
-        ('fade', 'Fade'),
-        ('slide', 'Slide'),
-        ('zoom', 'Zoom'),
-        ('flip', 'Flip'),
-        ('none', 'None'),
+        ('fade', 'Przenikanie'),
+        ('slide', 'Przesunięcie'),
+        ('zoom', 'Powiększenie'),
+        ('flip', 'Obrót'),
+        ('none', 'Bez animacji'),
     )
     
     name = models.CharField(max_length=255, verbose_name="Nazwa stoiska")
@@ -60,6 +60,12 @@ class Stand(models.Model):
         
     def __str__(self):
         return f"{self.name} ({self.department.name}, {self.department.store.name})"
+
+# Jedna transformacja wideo używana w dwóch miejscach: do wygenerowania wersji w tle przy wysyłce
+# (eager_async) i w adresie dla odtwarzacza. Dzięki temu odtwarzacz trafia w gotowy plik.
+VIDEO_DELIVERY_TRANSFORMATION = {'width': 3840, 'height': 2160, 'crop': 'limit', 'video_codec': 'auto'}
+VIDEO_DELIVERY_FORMAT = 'mp4'
+
 
 def advertisement_file_path(instance, filename):
     # Generate a file path for the advertisement material
@@ -79,17 +85,14 @@ class AdvertisementMaterial(models.Model):
     
     stand = models.ForeignKey(Stand, on_delete=models.CASCADE, related_name="materials", verbose_name="Stoisko")
     material_type = models.CharField(max_length=10, choices=TYPE_CHOICES, verbose_name="Typ materiału")
+    # Uwaga: celowo bez parametru `transformation`. W CloudinaryField jest to transformacja
+    # "incoming" — Cloudinary przetwarza plik synchronicznie przed odpowiedzią, co wydłużało
+    # dodawanie materiału nawet do minut (szczególnie wideo). Optymalizacja odbywa się teraz
+    # przy dostarczaniu (zob. `file_url`), a wersja mp4 wideo jest generowana w tle (eager_async).
     file = CloudinaryField(
             'file',
             resource_type='auto',
             folder='advertisements/',
-            transformation=[
-                # Istniejące transformacje
-                {'fetch_format': 'auto', 'quality': 'auto'},
-                # Dodatkowe transformacje dla wideo
-                {'video_codec': 'auto'},
-                {'width': 3840, 'height': 2160, 'crop': 'limit'},       # zmiana rozdzielczości
-            ],
             validators=[CloudinaryFileExtensionValidator(allowed_extensions=['jpg', 'jpeg', 'png', 'mp4', 'webm', 'mov', 'avi', 'mkv'])],
             help_text="Wybierz plik obrazu lub wideo. Obsługiwane formaty: jpg, jpeg, png, mp4, webm, mov, avi, mkv.",
         )
@@ -104,7 +107,16 @@ class AdvertisementMaterial(models.Model):
         verbose_name = "Materiał reklamowy"
         verbose_name_plural = "Materiały reklamowe"
         ordering = ['order']
-        
+
+    def save(self, *args, **kwargs):
+        # Nowy materiał trafia na koniec listy stoiska (wcześniej każdy dostawał order=0
+        # i lądował w przypadkowym miejscu karuzeli).
+        if self._state.adding and not self.order and self.stand_id:
+            last = (AdvertisementMaterial.objects.filter(stand_id=self.stand_id)
+                    .aggregate(models.Max('order'))['order__max'])
+            self.order = 0 if last is None else last + 1
+        super().save(*args, **kwargs)
+
     @property
     def file_url(self):
         """Poprawny URL do pliku (video -> mp4, image -> auto)."""
@@ -116,16 +128,22 @@ class AdvertisementMaterial(models.Model):
                 url, _ = cloudinary_url(
                     public_id,
                     resource_type='video',
-                    format='mp4',          # zapewnia kompatybilność
+                    transformation=[VIDEO_DELIVERY_TRANSFORMATION],
+                    format=VIDEO_DELIVERY_FORMAT,  # mp4/h264 — zgodność z każdym ekranem
                     secure=True,
                 )
                 return url
             else:
+                # Optymalizacja przy dostarczaniu: nowoczesny format, automatyczna jakość
+                # i limit 4K (wcześniej robione synchronicznie przy wysyłce).
                 url, _ = cloudinary_url(
                     public_id,
                     resource_type='image',
                     secure=True,
-                    transformation=[{'fetch_format': 'auto', 'quality': 'auto'}]
+                    transformation=[
+                        {'width': 3840, 'height': 2160, 'crop': 'limit'},
+                        {'fetch_format': 'auto', 'quality': 'auto'},
+                    ]
                 )
                 return url
         except Exception as e:

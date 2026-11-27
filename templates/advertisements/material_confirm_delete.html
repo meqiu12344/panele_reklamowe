@@ -20,20 +20,20 @@
                         <div class="card-body">
                             <div class="row">
                                 <div class="col-md-6">
-                                    <h5>Szczegóły materiału:</h5>
-                                    <p><strong>Typ:</strong> {{ material.get_material_type_display }}</p>
-                                    <p><strong>Stoisko:</strong> {{ material.stand.name }}</p>
-                                    <p><strong>Status:</strong> {{ material.get_status_display }}</p>
-                                    <p><strong>Czas trwania:</strong> {{ material.duration }} sekund</p>
+                                    <h5>Szczegóły materiału</h5>
+                                    <p class="kv"><strong>Typ</strong> {{ material.get_material_type_display }}</p>
+                                    <p class="kv"><strong>Stoisko</strong> {{ material.stand.name }}</p>
+                                    <p class="kv"><strong>Status</strong> {{ material.get_status_display }}</p>
+                                    <p class="kv"><strong>Czas trwania</strong> {{ material.duration }} s</p>
                                 </div>
                                 <div class="col-md-6">
                                     <div class="text-center">
-                                        <h5>Podgląd:</h5>
+                                        <h5>Podgląd</h5>
                                         <div style="max-height: 200px; overflow: hidden;">
                                             {% if material.material_type == 'image' %}
-                                                <img src="{{ material.file.url }}" class="img-fluid" style="max-height: 180px;">
+                                                <img src="{{ material.file_url }}" class="img-fluid" style="max-height: 180px;">
                                             {% else %}
-                                                <video src="{{ material.file.url }}" controls class="img-fluid" style="max-height: 180px;"></video>
+                                                <video src="{{ material.file_url }}" controls class="img-fluid" style="max-height: 180px;"></video>
                                             {% endif %}
                                         </div>
                                     </div>

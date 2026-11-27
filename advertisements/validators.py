@@ -26,10 +26,12 @@ class CloudinaryFileExtensionValidator:
         elif hasattr(value, 'public_id'):
             # Istniejący zasób Cloudinary
             # Wyciągamy rozszerzenie z public_id lub URL
-            if hasattr(value, 'url') and value.url:
+            extension = (getattr(value, 'format', None) or '').lower()
+            if not extension and hasattr(value, 'url') and value.url:
                 extension = os.path.splitext(value.url.split('?')[0])[1][1:].lower()
-            else:
-                # Jeśli nie możemy określić rozszerzenia, pomijamy walidację
+            if not extension:
+                # Zasób już jest w Cloudinary, a zapis bez rozszerzenia (np. ze starej ścieżki
+                # upload_large) nie mówi nic o formacie — nie blokujemy edycji takiego materiału.
                 return
         else:
             # Nie możemy określić typu pliku, pomijamy walidację

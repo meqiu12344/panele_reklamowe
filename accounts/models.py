@@ -5,7 +5,7 @@ class User(AbstractUser):
     USER_ROLE_CHOICES = (
         ('superadmin', 'Superadministrator'),
         ('store_admin', 'Administrator sklepu'),
-        ('editor', 'Edytor stanowiska'),
+        ('editor', 'Edytor stoiska'),
         ('player', 'Odtwarzacz'),
     )
     

@@ -18,6 +18,8 @@ urlpatterns = [
     # Material management
     path('stand/<int:pk>/materials/', views.StandMaterialsView.as_view(), name='stand-materials'),
     path('stand/<int:stand_id>/materials/order/', views.update_material_order, name='update-material-order'),
+    path('material/upload-signature/', views.material_upload_signature, name='material-upload-signature'),
+    path('material/bulk-create/', views.material_bulk_create, name='material-bulk-create'),
     path('material/create/', views.MaterialCreateView.as_view(), name='material-create'),
     path('material/create/<int:stand_id>/', views.MaterialCreateView.as_view(), name='material-create'),
     path('material/<int:pk>/update/', views.MaterialUpdateView.as_view(), name='material-update'),

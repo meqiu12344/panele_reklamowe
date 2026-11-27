@@ -1,6 +1,42 @@
 from django import forms
+from cloudinary.utils import verify_api_response_signature
 from .models import Store, Department, Stand, AdvertisementMaterial, EmissionSchedule
 import datetime
+import json
+
+# Formaty przyjmowane przy wysyłce bezpośredniej do Cloudinary (zgodne z walidatorem modelu)
+ALLOWED_UPLOAD_FORMATS = {
+    'image': ['jpg', 'jpeg', 'png'],
+    'video': ['mp4', 'webm', 'mov', 'avi', 'mkv'],
+}
+
+
+class DirectUploadError(ValueError):
+    """Błąd weryfikacji pliku wysłanego bezpośrednio do Cloudinary (komunikat dla użytkownika)."""
+
+
+def verify_direct_upload(data):
+    """
+    Weryfikuje podpisany wynik wysyłki z przeglądarki do Cloudinary.
+    Zwraca (wartość pola CloudinaryField, resource_type) lub rzuca DirectUploadError.
+    Podpis Cloudinary gwarantuje, że plik faktycznie został wysłany na nasze konto.
+    """
+    try:
+        public_id = str(data['public_id'])
+        version = str(data['version'])
+        signature = str(data['signature'])
+        resource_type = str(data['resource_type'])
+        file_format = str(data.get('format') or '').lower()
+    except (KeyError, TypeError, AttributeError):
+        raise DirectUploadError('Nieprawidłowe dane przesłanego pliku. Spróbuj ponownie.')
+
+    if not verify_api_response_signature(public_id, version, signature):
+        raise DirectUploadError('Nie udało się zweryfikować przesłanego pliku. Spróbuj ponownie.')
+    if file_format not in ALLOWED_UPLOAD_FORMATS.get(resource_type, []):
+        raise DirectUploadError('Nieobsługiwany format pliku.')
+
+    # Format zapisu taki sam jak w CloudinaryField: <typ>/upload/v<wersja>/<public_id>.<format>
+    return f"{resource_type}/upload/v{version}/{public_id}.{file_format}", resource_type
 
 
 class AdvertisementMaterialForm(forms.ModelForm):
@@ -10,6 +46,8 @@ class AdvertisementMaterialForm(forms.ModelForm):
         initial=True,
         help_text="Zaznacz, jeśli materiał nie powinien automatycznie wygasać"
     )
+    # Podpisany wynik wysyłki z przeglądarki prosto do Cloudinary (JSON), zob. material_upload_signature
+    cloudinary_upload = forms.CharField(required=False, widget=forms.HiddenInput)
 
     class Meta:
         model = AdvertisementMaterial
@@ -17,7 +55,10 @@ class AdvertisementMaterialForm(forms.ModelForm):
         widgets = {
             'stand': forms.Select(attrs={'class': 'form-select'}),
             'material_type': forms.Select(attrs={'class': 'form-select'}),
-            'file': forms.FileInput(attrs={'class': 'form-control'}),
+            'file': forms.FileInput(attrs={
+                'class': 'form-control',
+                'accept': '.jpg,.jpeg,.png,.mp4,.webm,.mov,.avi,.mkv,image/jpeg,image/png,video/*',
+            }),
             'status': forms.Select(attrs={'class': 'form-select'}),
             'duration': forms.NumberInput(attrs={'class': 'form-control', 'min': 1}),
             'expires_at': forms.DateTimeInput(
@@ -37,6 +78,9 @@ class AdvertisementMaterialForm(forms.ModelForm):
         tomorrow = datetime.datetime.now() + datetime.timedelta(days=1)
         self.fields['expires_at'].widget.attrs['min'] = tomorrow.strftime('%Y-%m-%dT%H:%M')
 
+        # Plik może przyjść jako zwykły upload albo jako wynik wysyłki bezpośredniej — sprawdzamy w clean()
+        self.fields['file'].required = False
+
     def clean(self):
         cleaned_data = super().clean()
         never_expires = cleaned_data.get('never_expires')
@@ -45,8 +89,65 @@ class AdvertisementMaterialForm(forms.ModelForm):
         if never_expires:
             cleaned_data['expires_at'] = None
         elif not expires_at:
-            self.add_error('expires_at', 'Wybierz datę wygaśnięcia lub zaznacz "Bezterminowy"')
+            self.add_error('expires_at', 'Wybierz datę wygaśnięcia lub zaznacz „Bezterminowy”.')
 
+        raw_upload = cleaned_data.get('cloudinary_upload')
+        if raw_upload:
+            try:
+                file_value, resource_type = verify_direct_upload(json.loads(raw_upload))
+            except json.JSONDecodeError:
+                self.add_error('file', 'Nieprawidłowe dane przesłanego pliku. Spróbuj ponownie.')
+            except DirectUploadError as exc:
+                self.add_error('file', str(exc))
+            else:
+                cleaned_data['file'] = file_value
+                # Typ materiału zawsze zgodny z faktycznym plikiem (inaczej odtwarzacz nie wyświetli go poprawnie)
+                cleaned_data['material_type'] = resource_type
+        elif not cleaned_data.get('file') and 'file' not in self.errors:
+            self.add_error('file', 'Wybierz plik do przesłania.')
+
+        return cleaned_data
+
+
+class MaterialBulkForm(forms.ModelForm):
+    """
+    Wspólne ustawienia dla kilku materiałów dodawanych naraz + lista podpisanych wysyłek
+    (pliki są już w Cloudinary, wysłane bezpośrednio z przeglądarki).
+    """
+    MAX_FILES = 50
+
+    never_expires = forms.BooleanField(required=False, initial=True)
+    uploads = forms.CharField(widget=forms.HiddenInput)
+
+    class Meta:
+        model = AdvertisementMaterial
+        fields = ['stand', 'status', 'duration', 'expires_at']
+
+    def clean_uploads(self):
+        try:
+            items = json.loads(self.cleaned_data['uploads'])
+        except json.JSONDecodeError:
+            raise forms.ValidationError('Nieprawidłowa lista plików.')
+        if not isinstance(items, list) or not items:
+            raise forms.ValidationError('Wybierz co najmniej jeden plik.')
+        if len(items) > self.MAX_FILES:
+            raise forms.ValidationError(f'Jednorazowo można dodać maksymalnie {self.MAX_FILES} plików.')
+
+        verified = []
+        for index, item in enumerate(items, start=1):
+            try:
+                verified.append(verify_direct_upload(item))
+            except DirectUploadError as exc:
+                name = item.get('name') if isinstance(item, dict) else None
+                raise forms.ValidationError(f'Plik {name or f"nr {index}"}: {exc}')
+        return verified
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if cleaned_data.get('never_expires'):
+            cleaned_data['expires_at'] = None
+        elif not cleaned_data.get('expires_at'):
+            self.add_error('expires_at', 'Wybierz datę wygaśnięcia lub zaznacz „Bezterminowy”.')
         return cleaned_data
 
 

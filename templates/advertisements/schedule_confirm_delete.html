@@ -19,19 +19,19 @@
                     
                     <div class="card mb-4">
                         <div class="card-body">
-                            <h5>Szczegóły harmonogramu:</h5>
-                            <p><strong>Nazwa:</strong> {{ object.name }}</p>
-                            <p><strong>Materiały:</strong></p>
+                            <h5>Szczegóły harmonogramu</h5>
+                            <p class="kv"><strong>Nazwa</strong> {{ object.name }}</p>
+                            <p class="kv"><strong>Materiały</strong></p>
                             <ul>
                             {% for material in object.materials.all %}
-                                <li>{{ material.get_material_type_display }} (ID: {{ material.id }})</li>
+                                <li>{{ material.get_material_type_display }} #{{ material.id }}</li>
                             {% empty %}
                                 <li>Brak przypisanych materiałów.</li>
                             {% endfor %}
                             </ul>
-                            <p><strong>Data rozpoczęcia:</strong> {{ object.start_date }}</p>
-                            <p><strong>Czas emisji:</strong> {{ object.start_time }} - {{ object.end_time }}</p>
-                            <p><strong>Typ powtarzania:</strong>
+                            <p class="kv"><strong>Data rozpoczęcia</strong> {{ object.start_date }}</p>
+                            <p class="kv"><strong>Czas emisji</strong> {{ object.start_time|time:'H:i' }}–{{ object.end_time|time:'H:i' }}</p>
+                            <p class="kv"><strong>Typ powtarzania</strong>
                                 {% if object.repeat_type == 'none' %}Bez powtarzania
                                 {% elif object.repeat_type == 'daily' %}Codziennie
                                 {% elif object.repeat_type == 'weekly' %}Co tydzień

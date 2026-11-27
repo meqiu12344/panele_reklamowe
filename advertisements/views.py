@@ -6,12 +6,13 @@ from django.urls import reverse_lazy, reverse
 from django.http import JsonResponse
 from django.contrib import messages
 from django.views.decorators.http import require_POST
+from django.db import transaction
+from django.db.models import Max
 from rest_framework.authtoken.models import Token
 from django.contrib.auth.mixins import LoginRequiredMixin
 from datetime import datetime, timedelta
 import io
 import random
-import colorsys
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 from reportlab.lib.pagesizes import letter, landscape
 from reportlab.lib import colors
@@ -21,10 +22,12 @@ import csv
 import xlsxwriter
 import cloudinary
 import cloudinary.uploader
+import cloudinary.utils
+import time
 
-from .models import Store, Department, Stand, AdvertisementMaterial, EmissionSchedule
+from .models import Store, Department, Stand, AdvertisementMaterial, EmissionSchedule, VIDEO_DELIVERY_TRANSFORMATION, VIDEO_DELIVERY_FORMAT
 from accounts.permissions import SuperadminRequiredMixin, StoreAdminRequiredMixin, EditorRequiredMixin, StoreAccessMixin
-from .forms import AdvertisementMaterialForm, StandAnimationForm, EmissionScheduleForm, MaterialReportForm
+from .forms import AdvertisementMaterialForm, StandAnimationForm, EmissionScheduleForm, MaterialReportForm, MaterialBulkForm, ALLOWED_UPLOAD_FORMATS
 from django.utils.timezone import now
 
 
@@ -76,6 +79,93 @@ def update_material_order(request, stand_id):
         return JsonResponse({'status': 'success'})
     except Exception as e:
         return JsonResponse({'status': 'error', 'message': str(e)}, status=400)
+
+
+@require_POST
+@login_required
+def material_upload_signature(request):
+    """
+    Zwraca podpisane parametry do wysyłki pliku prosto z przeglądarki do Cloudinary.
+    Plik nie przechodzi przez serwer Django (brak podwójnego transferu), a sekret API
+    nie opuszcza serwera. Po wysyłce formularz przesyła tylko podpisany wynik,
+    który weryfikuje AdvertisementMaterialForm.
+    """
+    user = request.user
+    if not (user.is_superadmin() or user.is_store_admin() or user.is_editor()):
+        return JsonResponse({'status': 'error', 'message': 'Brak uprawnień'}, status=403)
+
+    resource_type = request.POST.get('resource_type')
+    if resource_type not in ALLOWED_UPLOAD_FORMATS:
+        return JsonResponse({'status': 'error', 'message': 'Nieobsługiwany typ pliku'}, status=400)
+
+    config = cloudinary.config()
+    params = {
+        'timestamp': int(time.time()),
+        'folder': 'advertisements',
+        'allowed_formats': ','.join(ALLOWED_UPLOAD_FORMATS[resource_type]),
+    }
+    if resource_type == 'video':
+        # Wersja mp4 (używana przez odtwarzacz) generuje się w tle, nie blokując wysyłki
+        params['eager'] = cloudinary.utils.build_eager(
+            [{**VIDEO_DELIVERY_TRANSFORMATION, 'format': VIDEO_DELIVERY_FORMAT}])
+        params['eager_async'] = 'true'
+    params['signature'] = cloudinary.utils.api_sign_request(params, config.api_secret)
+
+    return JsonResponse({
+        'upload_url': f'https://api.cloudinary.com/v1_1/{config.cloud_name}/{resource_type}/upload',
+        'api_key': config.api_key,
+        'params': params,
+    })
+
+
+def _can_manage_stand(user, stand):
+    return (user.is_superadmin()
+            or (user.is_store_admin() and user.managed_store_id == stand.department.store_id)
+            or (user.is_editor() and user.managed_stand_id == stand.id))
+
+
+@require_POST
+@login_required
+def material_bulk_create(request):
+    """
+    Tworzy kilka materiałów naraz ze wspólnymi ustawieniami. Pliki są już w Cloudinary
+    (wysłane bezpośrednio z przeglądarki); weryfikujemy podpis każdego z nich.
+    Materiały trafiają na koniec listy stoiska w kolejności wyboru plików.
+    """
+    form = MaterialBulkForm(request.POST)
+    if not form.is_valid():
+        errors = [str(e) for errs in form.errors.values() for e in errs]
+        return JsonResponse({'status': 'error', 'message': ' '.join(errors)}, status=400)
+
+    stand = form.cleaned_data['stand']
+    if not _can_manage_stand(request.user, stand):
+        return JsonResponse({'status': 'error', 'message': 'Brak uprawnień do tego stoiska.'}, status=403)
+
+    with transaction.atomic():
+        # Blokada wierszy stoiska — równoległe wysyłki nie dostaną tych samych numerów kolejności
+        Stand.objects.select_for_update().filter(pk=stand.pk).first()
+        last = stand.materials.aggregate(Max('order'))['order__max']
+        next_order = 0 if last is None else last + 1
+        created = []
+        for file_value, resource_type in form.cleaned_data['uploads']:
+            created.append(AdvertisementMaterial.objects.create(
+                stand=stand,
+                material_type=resource_type,
+                file=file_value,
+                status=form.cleaned_data['status'],
+                duration=form.cleaned_data['duration'],
+                expires_at=form.cleaned_data['expires_at'],
+                order=next_order,
+            ))
+            next_order += 1
+
+    count = len(created)
+    messages.success(request, 'Dodano 1 materiał.' if count == 1 else f'Dodano materiały: {count}.')
+    return JsonResponse({
+        'status': 'success',
+        'created': count,
+        'redirect_url': reverse('stand-materials', kwargs={'pk': stand.pk}),
+    })
 
 
 class MaterialCreateView(EditorRequiredMixin, StoreAccessMixin, CreateView):
@@ -319,8 +409,27 @@ class StandAnimationUpdateView(EditorRequiredMixin, StoreAccessMixin, UpdateView
     form_class = StandAnimationForm
     template_name = 'advertisements/stand_animation_form.html'
 
-    def get_success_url(self):
+    def _is_ajax(self):
+        return self.request.headers.get('x-requested-with') == 'XMLHttpRequest'
+
+    def form_valid(self, form):
+        self.object = form.save()
+        if self._is_ajax():
+            return JsonResponse({
+                'status': 'success',
+                'value': self.object.transition_animation,
+                'label': self.object.get_transition_animation_display(),
+            })
         messages.success(self.request, "Animacja została zaktualizowana.")
+        return redirect(self.get_success_url())
+
+    def form_invalid(self, form):
+        if self._is_ajax():
+            errors = [str(e) for errs in form.errors.values() for e in errs]
+            return JsonResponse({'status': 'error', 'message': ' '.join(errors) or 'Nieprawidłowe dane.'}, status=400)
+        return super().form_invalid(form)
+
+    def get_success_url(self):
         return reverse('stand-materials', kwargs={'pk': self.object.pk})
 
 
@@ -404,13 +513,19 @@ class ScheduleDeleteView(EditorRequiredMixin, StoreAccessMixin, DeleteView):
 
 
 def get_random_color():
-    """Generuje losowy kolor w formacie szesnastkowym."""
-    # Użycie HSV dla lepszej różnorodności i czytelności kolorów
-    h = random.random()
-    s = 0.5 + random.random() * 0.5  # Saturation
-    v = 0.5 + random.random() * 0.5  # Value
-    r, g, b = colorsys.hsv_to_rgb(h, s, v)
-    return f"#{int(r * 255):02x}{int(g * 255):02x}{int(b * 255):02x}"
+    """Zwraca losowy kolor z palety dopasowanej do motywu (czytelny z białym tekstem)."""
+    palette = [
+        "#3d6488",  # stalowy błękit (akcent)
+        "#4a7fa3",  # przygaszony błękit
+        "#3f7f6b",  # morska zieleń
+        "#5f7f5a",  # oliwka
+        "#66638f",  # łupkowy fiolet
+        "#8a6a8f",  # śliwka
+        "#a0606a",  # przygaszony róż
+        "#a87a32",  # ochra
+        "#5b6672",  # grafit
+    ]
+    return random.choice(palette)
 
 
 def get_schedule_events(request, stand_id):

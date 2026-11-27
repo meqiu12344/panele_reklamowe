@@ -1,43 +1,18 @@
 {% extends 'base.html' %}
 {% load static %}
 
-{% block title %}Panel Odtwarzacza{% endblock %}
+{% block title %}Panel odtwarzacza{% endblock %}
 
 {% block extra_css %}
 <style>
-    .token-box {
-        background-color: #f8f9fa;
-        padding: 15px;
-        border-radius: 5px;
-        font-family: monospace;
-        word-break: break-all;
-    }
-    .qr-container {
-        text-align: center;
-        margin: 20px 0;
-    }
-    .player-actions {
-        margin-top: 20px;
-    }
-    .status-indicator {
-        width: 15px;
-        height: 15px;
-        border-radius: 50%;
-        display: inline-block;
-        margin-right: 5px;
-    }
-    .status-online {
-        background-color: #28a745;
-    }
-    .status-offline {
-        background-color: #dc3545;
-    }
+    .qr-container { text-align: center; margin: 20px 0; }
+    .player-actions { margin-top: 20px; }
 </style>
 {% endblock %}
 
 {% block content %}
 <div class="container">
-    <h2 class="mb-4">Panel Odtwarzacza</h2>
+    <h2 class="mb-4">Panel odtwarzacza</h2>
     
     {% if stand %}
         <div class="row">
@@ -50,15 +25,15 @@
                         <div class="row mb-4">
                             <div class="col-md-6">
                                 <h6>Dane przypisanego stoiska</h6>
-                                <p><strong>Nazwa stoiska:</strong> {{ stand.name }}</p>
-                                <p><strong>Dział:</strong> {{ stand.department.name }}</p>
-                                <p><strong>Sklep:</strong> {{ stand.department.store.name }}</p>
+                                <p class="kv"><strong>Nazwa stoiska</strong> {{ stand.name }}</p>
+                                <p class="kv"><strong>Dział</strong> {{ stand.department.name }}</p>
+                                <p class="kv"><strong>Sklep</strong> {{ stand.department.store.name }}</p>
                             </div>
                             <div class="col-md-6">
                                 <h6>Ustawienia wyświetlania</h6>
-                                <p><strong>Domyślny czas wyświetlania:</strong> {{ stand.display_time }} sekund</p>
-                                <p><strong>Animacja przejścia:</strong> {{ stand.get_transition_animation_display }}</p>
-                                <p><strong>Liczba materiałów:</strong> {{ stand.materials.count }}</p>
+                                <p class="kv"><strong>Domyślny czas wyświetlania</strong> {{ stand.display_time }} s</p>
+                                <p class="kv"><strong>Animacja przejścia</strong> {{ stand.get_transition_animation_display }}</p>
+                                <p class="kv"><strong>Liczba materiałów</strong> {{ stand.materials.count }}</p>
                             </div>
                         </div>
                         
@@ -117,9 +92,9 @@
                             <span id="statusText">Offline</span>
                         </div>
                         
-                        <p><strong>Ostatnia aktywność:</strong> <span id="lastActivity">Nigdy</span></p>
-                        <p><strong>Wersja aplikacji:</strong> <span id="playerVersion">-</span></p>
-                        <p><strong>Rozdzielczość:</strong> <span id="playerResolution">-</span></p>
+                        <p class="kv"><strong>Ostatnia aktywność</strong> <span id="lastActivity">Nigdy</span></p>
+                        <p class="kv"><strong>Wersja aplikacji</strong> <span id="playerVersion">-</span></p>
+                        <p class="kv"><strong>Rozdzielczość</strong> <span id="playerResolution">-</span></p>
                         
                         <div class="alert alert-info mt-3">
                             <i class="fas fa-info-circle me-2"></i> 
@@ -141,7 +116,7 @@
                     <div class="card-body">
                         <h6>Jak uruchomić odtwarzacz?</h6>
                         <ol class="small">
-                            <li>Kliknij "Otwórz odtwarzacz" lub zeskanuj kod QR</li>
+                            <li>Kliknij „Otwórz odtwarzacz” lub zeskanuj kod QR</li>
                             <li>W nowej karcie zaloguj się tokenem</li>
                             <li>Włącz tryb pełnoekranowy (F11)</li>
                         </ol>

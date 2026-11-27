@@ -1,5 +1,4 @@
 from rest_framework import serializers
-from cloudinary.utils import cloudinary_url
 from .models import Store, Department, Stand, AdvertisementMaterial
 
 class StoreSerializer(serializers.ModelSerializer):
@@ -22,23 +21,9 @@ class AdvertisementMaterialSerializer(serializers.ModelSerializer):
         fields = ['id', 'material_type', 'file_url', 'order', 'duration']
     
     def get_file_url(self, obj):
-        # Używaj zawsze właściwego resource_type; wideo dostarczaj jako mp4
+        # Jedno źródło prawdy: wideo jako mp4, obrazy zoptymalizowane (f_auto, q_auto, limit 4K)
         if not obj.file:
             return None
-        if obj.material_type == 'video' and getattr(obj.file, 'public_id', None):
-            url, _ = cloudinary_url(
-                obj.file.public_id,
-                resource_type='video',
-                format='mp4',
-                secure=True
-            )
-            return url
-        # obrazy: zostaw standardowy URL z Cloudinary
-        if hasattr(obj.file, 'url') and obj.file.url:
-            return obj.file.url
-        if getattr(obj.file, 'public_id', None):
-            url, _ = cloudinary_url(obj.file.public_id, resource_type='image', secure=True)
-            return url
         return obj.file_url or None
     
 class StandSerializer(serializers.ModelSerializer):

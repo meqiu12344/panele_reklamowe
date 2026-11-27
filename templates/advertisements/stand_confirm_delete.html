@@ -20,13 +20,13 @@
                     
                     <div class="card mb-4">
                         <div class="card-body">
-                            <h5>Szczegóły stoiska:</h5>
-                            <p><strong>Nazwa:</strong> {{ stand.name }}</p>
-                            <p><strong>Dział:</strong> {{ stand.department.name }}</p>
-                            <p><strong>Sklep:</strong> {{ stand.department.store.name }}</p>
-                            <p><strong>Czas wyświetlania:</strong> {{ stand.display_time }} sekund</p>
-                            <p><strong>Animacja:</strong> {{ stand.get_transition_animation_display }}</p>
-                            <p><strong>Liczba materiałów:</strong> {{ stand.materials.count }}</p>
+                            <h5>Szczegóły stoiska</h5>
+                            <p class="kv"><strong>Nazwa</strong> {{ stand.name }}</p>
+                            <p class="kv"><strong>Dział</strong> {{ stand.department.name }}</p>
+                            <p class="kv"><strong>Sklep</strong> {{ stand.department.store.name }}</p>
+                            <p class="kv"><strong>Czas wyświetlania</strong> {{ stand.display_time }} s</p>
+                            <p class="kv"><strong>Animacja</strong> {{ stand.get_transition_animation_display }}</p>
+                            <p class="kv"><strong>Liczba materiałów</strong> {{ stand.materials.count }}</p>
                         </div>
                     </div>
                     

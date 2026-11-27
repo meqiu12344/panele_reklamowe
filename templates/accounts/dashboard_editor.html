@@ -1,45 +1,12 @@
 {% extends 'base.html' %}
 
-{% block title %}Panel Edytora{% endblock %}
+{% block title %}Panel edytora{% endblock %}
 
 {% block extra_css %}
 <style>
-    .material-card {
-        transition: transform 0.2s ease;
-        margin-bottom: 15px;
-    }
-    .material-card:hover {
-        transform: translateY(-3px);
-        box-shadow: 0 6px 12px rgba(0,0,0,0.1);
-    }
-    .material-preview {
-        height: 120px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        overflow: hidden;
-        background-color: #f8f9fa;
-        border-radius: 4px;
-    }
-    .material-preview img {
-        max-height: 100%;
-        max-width: 100%;
-    }
-    .material-preview video {
-        max-height: 100%;
-        max-width: 100%;
-    }
-    .status-badge {
-        position: absolute;
-        top: 10px;
-        right: 10px;
-    }
-    .stats-card {
-        transition: all 0.3s ease;
-    }
-    .stats-card:hover {
-        transform: translateY(-5px);
-    }
+    .material-card { margin-bottom: 15px; }
+    .material-preview { height: 120px; display: flex; align-items: center; justify-content: center; }
+    .status-badge { position: absolute; top: 10px; right: 10px; }
 </style>
 {% endblock %}
 
@@ -47,7 +14,7 @@
 <div class="container">
     <div class="row mb-4">
         <div class="col">
-            <h2>Panel Edytora</h2>
+            <h2>Panel edytora</h2>
         </div>
         <div class="col-auto">
             {% if stand %}
@@ -66,10 +33,10 @@
                         <h5 class="mb-0">{{ stand.name }}</h5>
                     </div>
                     <div class="card-body">
-                        <p><strong>Dział:</strong> {{ stand.department.name }}</p>
-                        <p><strong>Sklep:</strong> {{ stand.department.store.name }}</p>
-                        <p><strong>Czas wyświetlania:</strong> {{ stand.display_time }} sekund</p>
-                        <p><strong>Animacja przejścia:</strong> {{ stand.get_transition_animation_display }}</p>
+                        <p class="kv"><strong>Dział</strong> {{ stand.department.name }}</p>
+                        <p class="kv"><strong>Sklep</strong> {{ stand.department.store.name }}</p>
+                        <p class="kv"><strong>Czas wyświetlania</strong> {{ stand.display_time }} s</p>
+                        <p class="kv"><strong>Animacja przejścia</strong> {{ stand.get_transition_animation_display }}</p>
                         <hr>
                         <div class="d-grid">
                             <a href="{% url 'stand-materials' pk=stand.id %}" class="btn btn-outline-primary">
@@ -126,9 +93,9 @@
                                         <div class="card material-card position-relative">
                                             <div class="material-preview">
                                                 {% if material.material_type == 'image' %}
-                                                    <img src="{{ material.file.url }}" alt="Materiał #{{ material.id }}">
+                                                    <img src="{{ material.file_url }}" alt="Materiał #{{ material.id }}">
                                                 {% else %}
-                                                    <video src="{{ material.file.url }}" controls></video>
+                                                    <video src="{{ material.file_url }}" controls></video>
                                                 {% endif %}
                                             </div>
                                             <div class="card-body">

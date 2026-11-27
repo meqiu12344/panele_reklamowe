@@ -1,287 +1,15 @@
 {% extends 'base.html' %}
+{% load pl %}
 
-{% block title %}Panel Administratora Sklepu{% endblock %}
+{% block title %}Panel administratora sklepu{% endblock %}
 
 {% block extra_css %}
 <style>
-    /* General body and container adjustments for a cleaner look */
-    body {
-        background-color: #f8f9fa; /* Light grey background */
-        font-family: 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-    }
-    .container {
-        padding-top: 30px;
-        padding-bottom: 30px;
-    }
-
-    /* Card styling for a minimalist feel */
-    .card {
-        border: none; /* Remove default border */
-        border-radius: 0.75rem; /* Slightly larger border-radius for softness */
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05); /* Softer, subtle shadow */
-        transition: transform 0.2s ease-in-out, box-shadow 0.2s ease-in-out;
-    }
-
-    .card:hover {
-        transform: translateY(-3px); /* Gentle lift on hover */
-        box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08); /* Slightly more prominent shadow on hover */
-    }
-
-    .card-header {
-        background-color: #ffffff; /* White background for headers */
-        border-bottom: 1px solid #e9ecef; /* Light border */
-        padding: 1rem 1.5rem;
-        font-weight: 600; /* Slightly bolder header text */
-        color: #343a40; /* Darker text for headers */
-    }
-
-    .card-header.bg-primary {
-        background-color: #007bff !important; /* Retain primary for specific headers */
-        color: #ffffff !important;
-        border-bottom: none;
-    }
-
-    /* Stats Cards - refined colors and layout */
-    .stats-card {
-        color: #ffffff;
-        border: none;
-        border-radius: 0.75rem;
-        overflow: hidden; /* Ensures content stays within rounded corners */
-        position: relative;
-    }
-    .stats-card .card-body {
-        padding: 1.5rem;
-    }
-    .stats-card .card-title {
-        font-size: 1rem;
-        opacity: 0.8;
-        margin-bottom: 0.5rem;
-    }
-    .stats-card .display-4 {
-        font-size: 2.8rem; /* Slightly smaller for better balance */
-        font-weight: 700;
-        margin-top: 0.5rem;
-        margin-bottom: 0.5rem;
-    }
-    .stats-card .card-text {
-        font-size: 0.9rem;
-        opacity: 0.9;
-    }
-    /* Specific stat card colors */
-    .stats-card.bg-primary { background-color: #6c757d !important; /* Muted primary */ }
-    .stats-card.bg-success { background-color: #28a745 !important; }
-    .stats-card.bg-info { background-color: #17a2b8 !important; }
-    .stats-card.bg-warning { background-color: #ffc107 !important; }
-
-    /* Status Indicator */
-    .status-indicator {
-        width: 10px;
-        height: 10px;
-        border-radius: 50%;
-        display: inline-block;
-        margin-right: 6px;
-        vertical-align: middle;
-    }
-    .status-online {
-        background-color: #28a745; /* Green */
-    }
-    .status-offline {
-        background-color: #dc3545; /* Red */
-    }
-
-    /* Activity and Notification List */
-    .activity-item, .list-group-item-action {
-        border-color: #f0f2f5; /* Lighter border for list items */
-    }
-    .activity-item:last-child {
-        border-bottom: none;
-    }
-    .list-group-item-action:hover {
-        background-color: #f8f9fa; /* Subtle background change on hover */
-        transform: translateX(3px); /* Less aggressive hover effect */
-        transition: transform 0.2s ease;
-    }
-    .list-group-item {
-        padding: 0.75rem 1.5rem;
-    }
-    .activity-item h6 {
-        font-weight: 600;
-        margin-bottom: 0.25rem;
-    }
-    .activity-item p {
-        font-size: 0.9rem;
-        color: #6c757d;
-        margin-bottom: 0.25rem;
-    }
-    .activity-item small {
-        font-size: 0.75rem;
-        color: #adb5bd !important;
-    }
-
-    /* Quick Actions and Notifications Badges */
-    .notification-badge {
-        position: static; /* Position within the flow */
-        margin-left: auto; /* Push to the right */
-        font-size: 0.75rem;
-        padding: 0.3em 0.6em;
-    }
-    .card-header .badge {
-        font-size: 0.75em;
-        padding: 0.4em 0.8em;
-    }
-
-    /* Accordion Customization */
-    .accordion-item {
-        border: 1px solid #e9ecef;
-        margin-bottom: 10px; /* Space between accordion items */
-        border-radius: 0.5rem;
-        overflow: hidden;
-    }
-    .accordion-button {
-        background-color: #ffffff;
-        color: #343a40;
-        font-weight: 600;
-        padding: 1rem 1.5rem;
-        border-radius: 0.5rem;
-        transition: background-color 0.2s ease;
-    }
-    .accordion-button:not(.collapsed) {
-        background-color: #e9ecef;
-        color: #007bff;
-        box-shadow: none;
-    }
-    .accordion-button:focus {
-        box-shadow: none;
-        border-color: transparent;
-    }
-    .accordion-body {
-        padding: 1.5rem;
-        background-color: #fcfdfe; /* Slightly different background for body */
-        border-top: 1px solid #e9ecef;
-    }
-    .accordion-button::after {
-        background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23343a40'%3e%3cpath fill-rule='evenodd' d='M1.646 4.646a.5.5 0 0 1 .708 0L8 10.293l5.646-5.647a.5.5 0 0 1 .708.708l-6 6a.5.5 0 0 1-.708 0l-6-6a.5.5 0 0 1 0-.708z'/%3e%3c/svg%3e");
-        transform: scale(0.8);
-    }
-    .accordion-button:not(.collapsed)::after {
-        background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23007bff'%3e%3cpath fill-rule='evenodd' d='M1.646 4.646a.5.5 0 0 1 .708 0L8 10.293l5.646-5.647a.5.5 0 0 1 .708.708l-6 6a.5.5 0 0 1-.708 0l-6-6a.5.5 0 0 1 0-.708z'/%3e%3c/svg%3e");
-    }
-
-    /* Table Styling */
-    .table-responsive {
-        margin-top: 1rem;
-    }
-    .table {
-        --bs-table-hover-bg: #f5f5f5; /* Lighter hover background */
-        border-collapse: separate; /* Allows for border-radius on cells (if desired) */
-        border-spacing: 0;
-    }
-    .table th, .table td {
-        padding: 0.85rem 1rem;
-        vertical-align: middle;
-    }
-    .table thead th {
-        border-bottom: 2px solid #dee2e6; /* Clearer header separation */
-        font-weight: 600;
-        color: #495057;
-    }
-    .table tbody tr {
-        border-bottom: 1px solid #e9ecef;
-    }
-    .table tbody tr:last-child {
-        border-bottom: none;
-    }
-    .table-sm th, .table-sm td {
-        padding: 0.6rem 0.8rem;
-    }
-
-    /* Buttons */
-    .btn {
-        border-radius: 0.4rem;
-        font-weight: 500;
-        padding: 0.5rem 1rem;
-    }
-    .btn-sm {
-        padding: 0.3rem 0.7rem;
-        font-size: 0.875rem;
-    }
-    .btn-outline-secondary {
-        color: #6c757d;
-        border-color: #6c757d;
-    }
-    .btn-outline-secondary:hover {
-        background-color: #6c757d;
-        color: #fff;
-    }
-    .btn-outline-primary {
-        color: #007bff;
-        border-color: #007bff;
-    }
-    .btn-outline-primary:hover {
-        background-color: #007bff;
-        color: #fff;
-    }
-
-    /* Alerts */
-    .alert {
-        border-radius: 0.5rem;
-        font-size: 0.95rem;
-        padding: 1rem 1.5rem;
-    }
-
-    /* Chart Containers */
-    .chart-container {
-        height: 250px; /* Increased height for better chart visibility */
-        position: relative;
-        margin-top: 1rem;
-        margin-bottom: 1.5rem;
-    }
-
-    /* Modal Styling */
-    .modal-content {
-        border-radius: 0.75rem;
-        box-shadow: 0 8px 25px rgba(0,0,0,0.15);
-    }
-    .modal-header {
-        border-bottom: 1px solid #e9ecef;
-        padding: 1.25rem 1.5rem;
-    }
-    .modal-title {
-        font-weight: 600;
-        color: #343a40;
-    }
-    .modal-footer {
-        border-top: 1px solid #e9ecef;
-        padding: 1rem 1.5rem;
-    }
-
-    /* Toast Container */
-    #toast-container {
-        z-index: 1080; /* Ensure toast is above other elements */
-    }
-
-    /* Responsive Adjustments */
-    @media (max-width: 767.98px) {
-        .stats-card .display-4 {
-            font-size: 2.2rem;
-        }
-        .stats-card .card-text {
-            font-size: 0.85rem;
-        }
-        .container {
-            padding-left: 15px;
-            padding-right: 15px;
-        }
-        .card-header {
-            padding: 1rem;
-        }
-        .accordion-button {
-            padding: 0.85rem 1.25rem;
-        }
-        .accordion-body {
-            padding: 1.25rem;
-        }
-    }
+    /* Wygląd bazowy (karty, przyciski, tabele, akordeon, modale) pochodzi z static/base.css */
+    .activity-item h6 { font-weight: 600; margin-bottom: .25rem; }
+    .activity-item p { font-size: .9rem; color: var(--ink-muted); margin-bottom: .25rem; }
+    .activity-item small { font-size: .75rem; }
+    .notification-badge { position: static; margin-left: auto; }
 </style>
 {% endblock %}
 
@@ -289,7 +17,7 @@
 <div class="container">
     <div class="row mb-4 align-items-center">
         <div class="col-md-8">
-            <h2 class="mb-0">Panel Administratora Sklepu</h2>
+            <h2 class="mb-0">Panel administratora sklepu</h2>
             {% if store %}
                 <p class="text-muted mt-1 mb-0">Zarządzaj sklepem <strong class="text-primary">{{ store.name }}</strong> i jego zasobami.</p>
             {% endif %}
@@ -375,7 +103,7 @@
                                                     data-bs-target="#collapse{{ dept.id }}" aria-expanded="false" aria-controls="collapse{{ dept.id }}">
                                                 <div class="d-flex justify-content-between align-items-center w-100 pe-3">
                                                     <span>{{ dept.name }}</span>
-                                                    <span class="badge bg-secondary rounded-pill ms-2">{{ dept.stands.count }} stoisk</span>
+                                                    <span class="badge bg-secondary rounded-pill ms-2">{{ dept.stands.count|pl_plural:"stoisko,stoiska,stoisk" }}</span>
                                                 </div>
                                             </button>
                                         </h2>
@@ -491,10 +219,10 @@
                         <h5 class="mb-0">{{ store.name }}</h5>
                     </div>
                     <div class="card-body">
-                        <p class="mb-2"><strong>Lokalizacja:</strong> {{ store.location }}</p>
-                        <p class="mb-2"><strong>Działy:</strong> {{ departments|length }}</p>
-                        <p class="mb-2"><strong>Stanowiska:</strong> {{ stands_count }}</p>
-                        <p class="mb-0"><strong>Materiały reklamowe:</strong> {{ materials_count }}</p>
+                        <p class="kv"><strong>Lokalizacja</strong> {{ store.location }}</p>
+                        <p class="kv"><strong>Działy</strong> {{ departments|length }}</p>
+                        <p class="kv"><strong>Stoiska</strong> {{ stands_count }}</p>
+                        <p class="kv"><strong>Materiały reklamowe</strong> {{ materials_count }}</p>
                         <hr class="my-3">
                         <div class="d-grid">
                             <a href="{% url 'store-detail' pk=store.id %}" class="btn btn-outline-primary">
@@ -521,7 +249,7 @@
         </div>
     {% else %}
         <div class="alert alert-warning shadow-sm" role="alert">
-            <h4 class="alert-heading"><i class="fas fa-exclamation-triangle me-2"></i>Brak przypisanego sklepu!</h4>
+            <h4 class="alert-heading"><i class="fas fa-exclamation-triangle me-2"></i>Brak przypisanego sklepu</h4>
             <p>Twoje konto nie jest obecnie przypisane do żadnego sklepu. Aby korzystać z panelu, skontaktuj się z administratorem systemu.</p>
             <hr>
             <p class="mb-0">Po przypisaniu sklepu, będziesz mógł zarządzać działami, stoiskami i materiałami reklamowymi.</p>
@@ -646,7 +374,7 @@
                     .catch(err => {
                         console.error(`Błąd sprawdzania statusu dla stoiska ${id}:`, err);
                         // Optionally set status to 'Nieznany' or similar on error
-                        $(`#status-${id}`).removeClass('status-online status-offline').css('background-color', '#6c757d'); // Grey
+                        $(`#status-${id}`).removeClass('status-online status-offline').css('background-color', '#9aa3ad'); // Grey
                         $(`#status-text-${id}`).text('Błąd');
                     });
             });
@@ -663,21 +391,35 @@
             showToast("Odświeżanie statusu odtwarzaczy...", "info");
         });
 
+        // Wspólny styl wykresów — spójny z motywem liquid glass
+        Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+        Chart.defaults.color = '#6b7684';
+        Chart.defaults.plugins.legend.labels.usePointStyle = true;
+        Chart.defaults.plugins.legend.labels.pointStyle = 'circle';
+        Chart.defaults.plugins.legend.labels.padding = 16;
+        Chart.defaults.plugins.tooltip.backgroundColor = 'rgba(28, 37, 48, .88)';
+        Chart.defaults.plugins.tooltip.cornerRadius = 10;
+        Chart.defaults.plugins.tooltip.padding = 10;
+        Chart.defaults.elements.arc.borderColor = 'rgba(255, 255, 255, .9)';
+        Chart.defaults.elements.arc.borderWidth = 3;
+        Chart.defaults.elements.arc.borderRadius = 6;
+
         // Wykres typów materiałów
         const materialTypesCtx = document.getElementById('materialTypesChart').getContext('2d');
         const materialTypesChart = new Chart(materialTypesCtx, {
-            type: 'pie',
+            type: 'doughnut',
             data: {
                 labels: ['Obrazy', 'Wideo'],
                 datasets: [{
                     data: [65, 35], /* Example data - replace with actual dynamic data */
-                    backgroundColor: ['#007bff', '#28a745'], /* Bootstrap primary & success colors */
+                    backgroundColor: ['#3d6488', '#9db6c8'],
                     hoverOffset: 8
                 }]
             },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
+                cutout: '68%',
                 plugins: {
                     legend: {
                         position: 'bottom',
@@ -716,13 +458,14 @@
                 labels: ['Aktywne', 'Nieaktywne'],
                 datasets: [{
                     data: [75, 25], /* Example data - replace with actual dynamic data */
-                    backgroundColor: ['#17a2b8', '#ffc107'], /* Bootstrap info & warning colors */
+                    backgroundColor: ['#3f7f63', '#d5dadf'],
                     hoverOffset: 8
                 }]
             },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
+                cutout: '68%',
                 plugins: {
                     legend: {
                         position: 'bottom',

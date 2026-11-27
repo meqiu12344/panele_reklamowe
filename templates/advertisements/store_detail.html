@@ -1,6 +1,7 @@
 {% extends 'base.html' %}
+{% load pl %}
 
-{% block title %}{{ store.name }} - Szczegóły{% endblock %}
+{% block title %}{{ store.name }}{% endblock %}
 
 {% block content %}
 <div class="container">
@@ -30,12 +31,12 @@
                 <div class="card-body">
                     <div class="row">
                         <div class="col-md-6">
-                            <p><strong>Lokalizacja:</strong> {{ store.location }}</p>
-                            <p><strong>Data utworzenia:</strong> {{ store.created_at|date:"d.m.Y H:i" }}</p>
+                            <p class="kv"><strong>Lokalizacja</strong> {{ store.location }}</p>
+                            <p class="kv"><strong>Data utworzenia</strong> {{ store.created_at|date:"d.m.Y H:i" }}</p>
                         </div>
                         <div class="col-md-6">
-                            <p><strong>Liczba działów:</strong> {{ store.departments.count }}</p>
-                            <p><strong>Ostatnia aktualizacja:</strong> {{ store.updated_at|date:"d.m.Y H:i" }}</p>
+                            <p class="kv"><strong>Liczba działów</strong> {{ store.departments.count }}</p>
+                            <p class="kv"><strong>Ostatnia aktualizacja</strong> {{ store.updated_at|date:"d.m.Y H:i" }}</p>
                         </div>
                     </div>
                 </div>
@@ -57,7 +58,7 @@
                                         <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" 
                                                 data-bs-target="#collapse{{ department.id }}">
                                             {{ department.name }} 
-                                            <span class="badge bg-primary ms-2">{{ department.stands.count }} stoisk</span>
+                                            <span class="badge bg-primary ms-2">{{ department.stands.count|pl_plural:"stoisko,stoiska,stoisk" }}</span>
                                         </button>
                                     </h2>
                                     <div id="collapse{{ department.id }}" class="accordion-collapse collapse" 

@@ -1,148 +1,181 @@
 {% extends 'base.html' %}
 {% load static %}
 
-{% block title %}Materiały Reklamowe - {{ stand.name }}{% endblock %}
+{% block title %}Materiały – {{ stand.name }}{% endblock %}
 
 {% block extra_css %}
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/jqueryui/1.13.2/themes/base/jquery-ui.min.css">
 <style>
-        .container-fluid {
-        margin-bottom: 3rem;
-    }
+    .container-fluid { margin-bottom: 3rem; }
 
-    .material-card {
-        cursor: grab;
-        transition: transform 0.2s ease, box-shadow 0.2s ease;
-        border: 1px solid #dee2e6;
-        border-radius: .5rem;
-        background-color: #fff;
-        box-shadow: 0 0.125rem 0.25rem rgba(0,0,0,.075);
-    }
-
-    .material-card:hover {
-        transform: translateY(-4px);
-        box-shadow: 0 0.5rem 1rem rgba(0,0,0,.1);
-    }
-
+    .material-card { cursor: grab; overflow: hidden; }
     .material-card.ui-sortable-helper {
         cursor: grabbing;
-        transform: scale(1.03);
-        box-shadow: 0 0.5rem 1.5rem rgba(0,0,0,0.15);
+        transform: scale(1.03) rotate(-.6deg);
+        box-shadow: var(--glass-shadow-hover);
+    }
+    .ui-sortable-placeholder {
+        visibility: visible !important;
+        border: 1.5px dashed rgba(var(--accent-rgb), .35);
+        border-radius: var(--radius-lg);
+        background: rgba(var(--accent-rgb), .04);
     }
 
     .material-preview {
-        height: 160px;
+        height: 170px;
         display: flex;
         align-items: center;
         justify-content: center;
-        background-color: #f1f3f5;
-        border-top-left-radius: .5rem;
-        border-top-right-radius: .5rem;
-        overflow: hidden;
-    }
-
-    .material-preview img,
-    .material-preview video {
-        max-width: 100%;
-        max-height: 100%;
     }
 
     .material-actions {
         position: absolute;
-        top: .5rem;
-        right: .5rem;
-        background-color: rgba(255,255,255,0.85);
-        border-radius: .375rem;
-        padding: 0.25rem 0.5rem;
+        top: .6rem;
+        right: .6rem;
         display: flex;
-        gap: .5rem;
+        gap: .35rem;
+        padding: .25rem;
+        border-radius: var(--radius-pill);
+        background: rgba(255, 255, 255, .7);
+        -webkit-backdrop-filter: blur(14px) saturate(180%);
+        backdrop-filter: blur(14px) saturate(180%);
+        border: 1px solid rgba(255, 255, 255, .8);
+        box-shadow: 0 4px 14px -6px rgba(15, 23, 42, .3);
     }
 
-    .status-badge {
-        position: absolute;
-        top: .5rem;
-        left: .5rem;
-        font-size: .75rem;
-        padding: .25em .5em;
-    }
+    .status-badge { position: absolute; top: .6rem; left: .6rem; }
 
     .order-number {
         position: absolute;
-        bottom: .5rem;
-        right: .5rem;
-        font-size: .75rem;
-        background: rgba(0,0,0,0.7);
-        color: white;
+        bottom: .6rem;
+        right: .6rem;
         width: 28px;
         height: 28px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
+        display: grid;
+        place-items: center;
+        font-size: .75rem;
+        font-weight: 600;
+        color: #fff;
         border-radius: 50%;
-    }
-
-    .empty-message {
-        padding: 2rem;
-        border: 2px dashed #ced4da;
-        border-radius: .5rem;
-        text-align: center;
-        background-color: #f8f9fa;
-        color: #6c757d;
+        background: rgba(15, 23, 42, .55);
+        -webkit-backdrop-filter: blur(10px);
+        backdrop-filter: blur(10px);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25);
     }
 
     .drop-indicator {
         display: none;
         padding: 1.5rem;
         margin-top: 1rem;
-        border: 3px dashed #198754;
-        background-color: rgba(25,135,84,0.1);
-        color: #198754;
+        border: 1.5px dashed rgba(var(--success-rgb), .6);
+        background: rgba(var(--success-rgb), .06);
+        color: var(--success);
         text-align: center;
-        border-radius: .5rem;
+        border-radius: var(--radius);
     }
+    .drop-active .drop-indicator { display: block; }
 
-    .drop-active .drop-indicator {
-        display: block;
+    .qr-container { text-align: center; margin: 1rem 0; }
+
+    /* ---- Wybór animacji przejścia (okno modalne) ---- */
+    .anim-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+        gap: .65rem;
     }
-
-    .token-box {
-        background-color: #f8f9fa;
-        border: 1px solid #ced4da;
-        padding: .75rem;
-        border-radius: .5rem;
-        font-family: monospace;
-        word-break: break-all;
-        font-size: 0.9rem;
+    .anim-option { position: relative; cursor: pointer; margin: 0; }
+    .anim-option input {
+        position: absolute;
+        opacity: 0;
+        width: 1px;
+        height: 1px;
+        pointer-events: none;
     }
-
-    .qr-container {
+    .anim-card {
+        display: flex;
+        flex-direction: column;
+        gap: .55rem;
+        padding: .55rem;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, .55);
+        border: 1.5px solid rgba(15, 23, 42, .08);
+        transition: border-color .2s var(--ease), box-shadow .2s var(--ease), transform .2s var(--ease), background-color .2s var(--ease);
+    }
+    .anim-option:hover .anim-card { background: rgba(255, 255, 255, .85); transform: translateY(-1px); }
+    .anim-option input:focus-visible + .anim-card { box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .2); }
+    .anim-option input:checked + .anim-card {
+        border-color: var(--accent);
+        background: rgba(255, 255, 255, .9);
+        box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .12);
+    }
+    .anim-label {
+        font-size: .85rem;
+        font-weight: 500;
         text-align: center;
-        margin: 1rem 0;
+        color: var(--ink-2);
     }
+    .anim-option input:checked + .anim-card .anim-label { color: var(--accent); font-weight: 600; }
 
-    .status-indicator {
-        width: 1rem;
-        height: 1rem;
-        border-radius: 50%;
-        display: inline-block;
-        margin-right: .5rem;
+    /* Miniaturowy "ekran" z dwoma slajdami — te same efekty co w odtwarzaczu */
+    .anim-stage {
+        position: relative;
+        aspect-ratio: 16 / 10;
+        border-radius: 9px;
+        overflow: hidden;
+        background: #1c2530;
+        perspective: 400px;
     }
-
-    .status-online {
-        background-color: #198754;
+    .anim-panel {
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        backface-visibility: hidden;
+        animation-duration: 2.6s;
+        animation-iteration-count: infinite;
+        animation-timing-function: cubic-bezier(.25, .46, .45, .94);
+        animation-play-state: paused;
     }
+    .anim-a { background: linear-gradient(135deg, #6a90aa, #3d6488); }
+    .anim-b { background: linear-gradient(135deg, #b4c9bf, #5d8a78); opacity: 0; }
+    .anim-option:hover .anim-panel,
+    .anim-option input:checked + .anim-card .anim-panel { animation-play-state: running; }
 
-    .status-offline {
-        background-color: #dc3545;
+    .is-fade  .anim-b { animation-name: anim-fade-in; }
+    .is-slide .anim-a { animation-name: anim-slide-out; }
+    .is-slide .anim-b { animation-name: anim-slide-in; }
+    .is-zoom  .anim-b { animation-name: anim-zoom-in; }
+    .is-flip  .anim-b { animation-name: anim-flip-in; }
+    .is-none  .anim-b { animation-name: anim-cut; animation-timing-function: steps(1, end); }
+
+    @keyframes anim-fade-in {
+        0%, 15%   { opacity: 0; }
+        45%, 85%  { opacity: 1; }
+        100%      { opacity: 0; }
     }
-
-    .stats-card:hover {
-        transform: translateY(-0.25rem);
-        transition: transform 0.2s ease;
+    @keyframes anim-slide-out {
+        0%, 15%   { transform: translateX(0); }
+        45%, 85%  { transform: translateX(-100%); }
+        100%      { transform: translateX(0); }
     }
-
-    .toast-container {
-        z-index: 1080;
+    @keyframes anim-slide-in {
+        0%, 15%   { opacity: 1; transform: translateX(100%); }
+        45%, 85%  { opacity: 1; transform: translateX(0); }
+        100%      { opacity: 1; transform: translateX(100%); }
+    }
+    @keyframes anim-zoom-in {
+        0%, 15%   { opacity: 0; transform: scale(.8); }
+        45%, 85%  { opacity: 1; transform: scale(1); }
+        100%      { opacity: 0; transform: scale(.8); }
+    }
+    @keyframes anim-flip-in {
+        0%, 15%   { opacity: 1; transform: rotateY(90deg); }
+        45%, 85%  { opacity: 1; transform: rotateY(0); }
+        100%      { opacity: 1; transform: rotateY(90deg); }
+    }
+    @keyframes anim-cut {
+        0%, 30%   { opacity: 0; }
+        31%, 85%  { opacity: 1; }
+        86%, 100% { opacity: 0; }
     }
 </style>
 {% endblock %}
@@ -155,13 +188,34 @@
             <h5 class="modal-title" id="animationModalLabel">Zmień animację przejścia</h5>
             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Zamknij"></button>
           </div>
-          <div class="modal-body" id="animationModalBody">
-            <div class="text-center p-3">
-              <div class="spinner-border text-primary" role="status">
-                <span class="visually-hidden">Ładowanie...</span>
+          <form id="animationForm" method="post" action="{% url 'stand-animation-update' pk=stand.id %}">
+            {% csrf_token %}
+            <div class="modal-body">
+              <p class="text-muted small mb-3">Wybierz efekt, z jakim odtwarzacz przechodzi między materiałami. Najedź na kafelek, aby zobaczyć podgląd.</p>
+              <div class="anim-grid" role="radiogroup" aria-label="Animacja przejścia">
+                {% for value, label in stand.ANIMATION_CHOICES %}
+                  <label class="anim-option">
+                    <input type="radio" name="transition_animation" value="{{ value }}" {% if stand.transition_animation == value %}checked{% endif %}>
+                    <span class="anim-card">
+                      <span class="anim-stage is-{{ value }}" aria-hidden="true">
+                        <span class="anim-panel anim-a"></span>
+                        <span class="anim-panel anim-b"></span>
+                      </span>
+                      <span class="anim-label">{{ label }}</span>
+                    </span>
+                  </label>
+                {% endfor %}
               </div>
+              <div class="text-danger small mt-2 d-none" id="animationError"></div>
             </div>
-          </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Anuluj</button>
+              <button type="submit" class="btn btn-primary" id="animationSave">
+                <span class="spinner-border spinner-border-sm d-none" role="status" aria-hidden="true"></span>
+                Zapisz
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     </div>
@@ -175,7 +229,7 @@
                     <li class="breadcrumb-item active">{{ stand.name }}</li>
                 </ol>
             </nav>
-            <h2>Materiały reklamowe - {{ stand.name }}</h2>
+            <h2>Materiały reklamowe – {{ stand.name }}</h2>
         </div>
         <div class="col-auto">
             <a href="{% url 'material-create' stand_id=stand.id %}" class="btn btn-primary">
@@ -191,7 +245,7 @@
     <div class="card">
         <div class="card-header bg-light">
             <h5 class="mb-0">
-                <i class="fas fa-images me-2"></i> Materiały (przeciągnij, aby zmienić kolejność)
+                <i class="fas fa-images me-2"></i>Materiały
             </h5>
         </div>
         <div class="card-body">
@@ -203,9 +257,9 @@
                                 <div class="card material-card position-relative">
                                     <div class="material-preview">
                                         {% if material.material_type == 'image' %}
-                                            <img src="{{ material.file.url }}" alt="Materiał #{{ material.id }}">
+                                            <img src="{{ material.file_url }}" alt="Materiał #{{ material.id }}">
                                         {% else %}
-                                            <video src="{{ material.file.url }}" controls></video>
+                                            <video src="{{ material.file_url }}" controls></video>
                                         {% endif %}
                                     </div>
                                     <div class="card-body">
@@ -274,7 +328,7 @@
 </div>
 
     <div class="container">
-    <h2 class="mb-4">Panel Odtwarzacza</h2>
+    <h2 class="mb-4">Panel odtwarzacza</h2>
 
     {% if stand %}
         <div class="row">
@@ -287,16 +341,17 @@
                         <div class="row mb-4">
                             <div class="col-md-6">
                                 <h6>Dane przypisanego stoiska</h6>
-                                <p><strong>Nazwa stoiska:</strong> {{ stand.name }}</p>
-                                <p><strong>Dział:</strong> {{ stand.department.name }}</p>
-                                <p><strong>Sklep:</strong> {{ stand.department.store.name }}</p>
+                                <p class="kv"><strong>Nazwa stoiska</strong> {{ stand.name }}</p>
+                                <p class="kv"><strong>Dział</strong> {{ stand.department.name }}</p>
+                                <p class="kv"><strong>Sklep</strong> {{ stand.department.store.name }}</p>
                             </div>
                             <div class="col-md-6">
                                 <h6>Ustawienia wyświetlania</h6>
-                                <p><strong>Domyślny czas wyświetlania:</strong> {{ stand.display_time }} sekund</p>
-                                <p><strong>Animacja przejścia:</strong> {{ stand.get_transition_animation_display }}</p>
-                                <p><strong>Liczba materiałów:</strong> {{ stand.materials.count }}</p>
-                                <a href="{% url 'stand-animation-update' pk=stand.id %}" class="btn btn-outline-secondary btn-sm" id="openAnimationModal">
+                                <p class="kv"><strong>Domyślny czas wyświetlania</strong> {{ stand.display_time }} s</p>
+                                <p class="kv"><strong>Animacja przejścia</strong> <span id="currentAnimationLabel">{{ stand.get_transition_animation_display }}</span></p>
+                                <p class="kv"><strong>Liczba materiałów</strong> {{ stand.materials.count }}</p>
+                                <a href="{% url 'stand-animation-update' pk=stand.id %}" class="btn btn-outline-secondary btn-sm"
+                                   data-bs-toggle="modal" data-bs-target="#animationModal">
                                     <i class="fas fa-magic me-1"></i> Zmień animację przejścia
                                 </a>
                             </div>
@@ -356,9 +411,9 @@
                             <span id="playerStatus" class="status-indicator status-offline"></span>
                             <h5 class="mb-0" id="statusText">Offline</h5>
                         </div>
-                        <p><strong>Ostatnia aktywność:</strong> <span id="lastActivity">Nieznana</span></p>
-                        <p><strong>Wersja aplikacji:</strong> <span id="playerVersion">Nieznana</span></p>
-                        <p><strong>Rozdzielczość:</strong> <span id="playerResolution">Nieznana</span></p>
+                        <p class="kv"><strong>Ostatnia aktywność</strong> <span id="lastActivity">Nieznana</span></p>
+                        <p class="kv"><strong>Wersja aplikacji</strong> <span id="playerVersion">Nieznana</span></p>
+                        <p class="kv"><strong>Rozdzielczość</strong> <span id="playerResolution">Nieznana</span></p>
                         <div class="d-grid gap-2">
                             <button id="refreshStatus" class="btn btn-outline-primary">
                                 <i class="fas fa-sync-alt me-1"></i> Odśwież status
@@ -662,43 +717,58 @@
         });
     });
 
+    // Okno zmiany animacji przejścia — formularz jest już w oknie, zapis przez AJAX bez przeładowania strony
     $(function () {
-    $("#openAnimationModal").click(function (e) {
-        e.preventDefault();
+        const modalEl = document.getElementById("animationModal");
+        const $form = $("#animationForm");
+        const $save = $("#animationSave");
+        const $error = $("#animationError");
+        let savedValue = $form.find("input[name='transition_animation']:checked").val();
 
-        const url = $(this).attr("href");
-        $("#animationModal").modal("show");
+        function setSaving(isSaving) {
+            $save.prop("disabled", isSaving).find(".spinner-border").toggleClass("d-none", !isSaving);
+        }
 
-        $.get(url, function (data) {
-            let formHtml = $(data).find("form");
+        // Przy każdym otwarciu pokazujemy aktualnie zapisaną wartość
+        modalEl.addEventListener("show.bs.modal", function () {
+            $form.find("input[name='transition_animation']").filter(function () {
+                return this.value === savedValue;
+            }).prop("checked", true);
+            $error.addClass("d-none").text("");
+            setSaving(false);
+        });
 
-            // Usuwamy przyciski logouta (jeśli by się gdzieś pojawiły)
-            formHtml.find("a[href*='logout']").remove();
+        $form.on("submit", function (e) {
+            e.preventDefault();
+            const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+            const chosen = $form.find("input[name='transition_animation']:checked").val();
 
-            $("#animationModalBody").html(formHtml);
+            if (chosen === savedValue) {
+                modal.hide();
+                return;
+            }
 
-            // Obsługa submit
-            $("#animationModalBody form").on("submit", function (e) {
-                e.preventDefault();
-                const form = $(this);
-                const actionUrl = form.attr("action") || url;
+            setSaving(true);
+            $error.addClass("d-none").text("");
 
-                $.post(actionUrl, form.serialize(), function (response) {
-                    // Jeśli formularz zawiera błędy walidacji
-                    if ($(response).find("form").length) {
-                        let newForm = $(response).find("form");
-                        newForm.find("a[href*='logout']").remove();
-                        $("#animationModalBody").html(newForm);
-                    } else {
-                        // Sukces
-                        $("#animationModal").modal("hide");
-                        showToast("Animacja przejścia została zmieniona", "success");
-                        location.reload();
-                    }
-                });
+            $.ajax({
+                url: $form.attr("action"),
+                type: "POST",
+                data: $form.serialize(),
+                dataType: "json"
+            }).done(function (response) {
+                savedValue = response.value;
+                $("#currentAnimationLabel").text(response.label);
+                modal.hide();
+                showToast("Animacja przejścia zmieniona na: " + response.label, "success");
+            }).fail(function (xhr) {
+                const message = (xhr.responseJSON && xhr.responseJSON.message)
+                    || "Nie udało się zapisać animacji. Sprawdź uprawnienia i spróbuj ponownie.";
+                $error.text(message).removeClass("d-none");
+            }).always(function () {
+                setSaving(false);
             });
         });
     });
-});
 </script>
 {% endblock %}

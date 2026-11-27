@@ -36,7 +36,7 @@
                             <div class="form-check">
                                 <input class="form-check-input" type="checkbox" name="materials" value="{{ material.id }}" id="material-{{ material.id }}" {% if material.id|stringformat:"s" in selected_material_ids %}checked{% endif %}>
                                 <label class="form-check-label" for="material-{{ material.id }}">
-                                    {{ material.get_material_type_display }} (ID: {{ material.id }})
+                                    {{ material.get_material_type_display }} #{{ material.id }}
                                 </label>
                             </div>
                             {% empty %}

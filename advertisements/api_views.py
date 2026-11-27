@@ -186,7 +186,7 @@ def schedule_details(request, schedule_id):
             material_data.append({
                 'id': material.id,
                 'type': material.get_material_type_display(),
-                'url': request.build_absolute_uri(material.file.url) if material.file else None,
+                'url': material.file_url if material.file else None,
                 'duration': material.duration,
                 'status': material.status
             })
