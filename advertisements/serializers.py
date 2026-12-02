@@ -18,8 +18,14 @@ class AdvertisementMaterialSerializer(serializers.ModelSerializer):
     
     class Meta:
         model = AdvertisementMaterial
-        fields = ['id', 'material_type', 'file_url', 'order', 'duration']
+        # uhd_url / media_duration / updated_at — dla odtwarzacza Raspberry Pi (pobiera pliki do pamięci podręcznej)
+        fields = ['id', 'material_type', 'file_url', 'uhd_url', 'order', 'duration', 'media_duration', 'updated_at']
     
+    uhd_url = serializers.SerializerMethodField()
+
+    def get_uhd_url(self, obj):
+        return obj.uhd_url or None
+
     def get_file_url(self, obj):
         # Jedno źródło prawdy: wideo jako mp4, obrazy zoptymalizowane (f_auto, q_auto, limit 4K)
         if not obj.file:

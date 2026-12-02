@@ -1,0 +1,196 @@
+{% extends 'base.html' %}
+
+{% block title %}Historia zmian{% endblock %}
+
+{% block extra_css %}
+<style>
+    .log-filters { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+    .log-filters .form-select { width: auto; min-width: 11rem; max-width: 100%; }
+
+    .log-day {
+        margin: 1.4rem 0 .5rem;
+        font-size: .75rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+        color: var(--ink-muted);
+    }
+    .log-day:first-child { margin-top: 0; }
+
+    .log-list { list-style: none; margin: 0; padding: 0; }
+    .log-item {
+        display: grid;
+        grid-template-columns: 2.25rem 1fr auto;
+        gap: .85rem;
+        padding: .8rem 0;
+        border-bottom: 1px solid var(--glass-divider);
+    }
+    .log-item:last-child { border-bottom: 0; }
+
+    .log-icon {
+        --a: var(--neutral-rgb);
+        width: 2.25rem; height: 2.25rem; border-radius: 50%;
+        display: grid; place-items: center; font-size: .85rem;
+        color: rgb(var(--a)); background: rgba(var(--a), .12);
+    }
+    .log-icon.is-create { --a: var(--success-rgb); }
+    .log-icon.is-update, .log-icon.is-reorder { --a: var(--accent-rgb); }
+    .log-icon.is-delete { --a: var(--danger-rgb); }
+
+    .log-title { color: var(--ink); line-height: 1.35; overflow-wrap: anywhere; }
+    .log-title .log-action { font-weight: 600; }
+    .log-title .log-object { color: var(--ink-muted); }
+    .log-meta { font-size: .8rem; color: var(--ink-muted); margin-top: .15rem; overflow-wrap: anywhere; }
+    .log-time { font-size: .8rem; color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+    .log-changes {
+        margin: .55rem 0 0; padding: .55rem .75rem;
+        border-radius: 10px; background: rgba(15, 23, 42, .035);
+        font-size: .82rem;
+        display: grid; grid-template-columns: minmax(7rem, max-content) 1fr; gap: .3rem .9rem;
+    }
+    .log-changes dt { font-weight: 500; color: var(--ink-2); }
+    .log-changes dd { margin: 0; overflow-wrap: anywhere; }
+    .log-changes .old { color: var(--ink-muted); text-decoration: line-through; text-decoration-color: rgba(var(--danger-rgb), .5); }
+    .log-changes .arrow { color: var(--ink-muted); margin: 0 .35rem; }
+    .log-changes .new { color: var(--ink); font-weight: 500; }
+
+    @media (max-width: 575.98px) {
+        .log-item { position: relative; grid-template-columns: 2rem 1fr; gap: .7rem; }
+        .log-icon { width: 2rem; height: 2rem; }
+        .log-body { padding-right: 2.75rem; min-width: 0; }
+        .log-time { position: absolute; top: .85rem; right: 0; }
+        .log-changes { grid-template-columns: 1fr; }
+        .log-changes dt { margin-top: .25rem; }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="row mb-4 align-items-center g-3">
+        <div class="col">
+            {% if filtered_stand %}
+                <nav aria-label="breadcrumb">
+                    <ol class="breadcrumb">
+                        <li class="breadcrumb-item">{{ filtered_stand.department.store.name }}</li>
+                        <li class="breadcrumb-item">{{ filtered_stand.department.name }}</li>
+                        <li class="breadcrumb-item"><a href="{% url 'stand-materials' pk=filtered_stand.id %}">{{ filtered_stand.name }}</a></li>
+                        <li class="breadcrumb-item active">Historia zmian</li>
+                    </ol>
+                </nav>
+            {% endif %}
+            <h2 class="mb-0">Historia zmian</h2>
+            <p class="text-muted mb-0 mt-1">Kto, kiedy i co zmienił w materiałach, harmonogramach i stoiskach.</p>
+        </div>
+        {% if filtered_stand %}
+            <div class="col-auto">
+                <a href="{% url 'stand-materials' pk=filtered_stand.id %}" class="btn btn-outline-secondary">
+                    <i class="fas fa-images me-1"></i>Materiały
+                </a>
+            </div>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <form method="get" class="log-filters" id="logFilters">
+                {% if filter_stands|length > 1 %}
+                    <select name="stand" class="form-select form-select-sm" aria-label="Stoisko">
+                        <option value="">Wszystkie stoiska</option>
+                        {% for s in filter_stands %}
+                            <option value="{{ s.id }}" {% if current.stand == s.id|stringformat:"d" %}selected{% endif %}>{{ s.name }} · {{ s.department.store.name }}</option>
+                        {% endfor %}
+                    </select>
+                {% endif %}
+                <select name="type" class="form-select form-select-sm" aria-label="Rodzaj">
+                    <option value="">Wszystko</option>
+                    {% for value, label in filter_types %}
+                        <option value="{{ value }}" {% if current.type == value %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+                {% if filter_users|length > 1 %}
+                    <select name="user" class="form-select form-select-sm" aria-label="Użytkownik">
+                        <option value="">Wszyscy użytkownicy</option>
+                        {% for u in filter_users %}
+                            <option value="{{ u.id }}" {% if current.user == u.id|stringformat:"d" %}selected{% endif %}>{{ u.username }}</option>
+                        {% endfor %}
+                    </select>
+                {% endif %}
+                <noscript><button type="submit" class="btn btn-sm btn-primary">Filtruj</button></noscript>
+                {% if has_filters %}
+                    <a href="{% url 'activity-log' %}" class="btn btn-sm btn-link text-decoration-none">Wyczyść filtry</a>
+                {% endif %}
+            </form>
+        </div>
+        <div class="card-body">
+            {% if entries %}
+                {% for entry in entries %}
+                    {% ifchanged entry.created_at|date:"Ymd" %}
+                        {% if not forloop.first %}</ul>{% endif %}
+                        <div class="log-day">{{ entry.created_at|date:"l, j E Y" }}</div>
+                        <ul class="log-list">
+                    {% endifchanged %}
+                    <li class="log-item">
+                        <span class="log-icon is-{{ entry.action }}" aria-hidden="true">
+                            {% if entry.action == 'create' %}<i class="fas fa-plus"></i>
+                            {% elif entry.action == 'delete' %}<i class="fas fa-trash-can"></i>
+                            {% elif entry.action == 'reorder' %}<i class="fas fa-arrow-down-short-wide"></i>
+                            {% else %}<i class="fas fa-pen"></i>{% endif %}
+                        </span>
+                        <div class="log-body">
+                            <div class="log-title">
+                                {% if entry.action == 'reorder' %}
+                                    <span class="log-action">{{ entry.note|default:"Zmieniono kolejność" }}</span>
+                                {% else %}
+                                    <span class="log-action">{{ entry.get_action_display }}</span>
+                                    <span class="log-object">{{ entry.get_object_type_display|lower }}</span>
+                                    {{ entry.object_label }}
+                                {% endif %}
+                            </div>
+                            <div class="log-meta">
+                                <i class="far fa-user me-1"></i>{{ entry.user.username|default:entry.user_name|default:"nieznany użytkownik" }}
+                                {% if entry.context_label %} · {{ entry.context_label }}{% endif %}
+                            </div>
+                            {% if entry.changes %}
+                                <dl class="log-changes">
+                                    {% for change in entry.changes %}
+                                        <dt>{{ change.field }}</dt>
+                                        <dd>
+                                            {% if change.old %}<span class="old">{{ change.old }}</span><span class="arrow">→</span>{% endif %}<span class="new">{{ change.new }}</span>
+                                        </dd>
+                                    {% endfor %}
+                                </dl>
+                            {% endif %}
+                        </div>
+                        <time class="log-time" datetime="{{ entry.created_at|date:'c' }}">{{ entry.created_at|date:"H:i" }}</time>
+                    </li>
+                    {% if forloop.last %}</ul>{% endif %}
+                {% endfor %}
+
+                {% if is_paginated %}
+                    <nav class="mt-4 d-flex justify-content-between align-items-center" aria-label="Strony">
+                        {% if page_obj.has_previous %}
+                            <a class="btn btn-sm btn-outline-secondary" href="?{% if query_string %}{{ query_string }}&{% endif %}page={{ page_obj.previous_page_number }}"><i class="fas fa-chevron-left me-1"></i>Nowsze</a>
+                        {% else %}<span></span>{% endif %}
+                        <span class="small text-muted">Strona {{ page_obj.number }} z {{ paginator.num_pages }}</span>
+                        {% if page_obj.has_next %}
+                            <a class="btn btn-sm btn-outline-secondary" href="?{% if query_string %}{{ query_string }}&{% endif %}page={{ page_obj.next_page_number }}">Starsze<i class="fas fa-chevron-right ms-1"></i></a>
+                        {% else %}<span></span>{% endif %}
+                    </nav>
+                {% endif %}
+            {% else %}
+                <div class="text-center text-muted py-5">
+                    <i class="fas fa-clock-rotate-left fa-2x mb-3 d-block opacity-50"></i>
+                    {% if has_filters %}Brak zmian pasujących do filtrów.{% else %}Nie zapisano jeszcze żadnych zmian. Pojawią się tu po dodaniu lub edycji materiałów, harmonogramów i stoisk.{% endif %}
+                </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    document.querySelectorAll('#logFilters select').forEach(function (el) {
+        el.addEventListener('change', function () { el.form.submit(); });
+    });
+</script>
+{% endblock %}

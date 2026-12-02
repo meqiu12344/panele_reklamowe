@@ -1,0 +1,7 @@
+# Na Raspberry Pi OS pygame, PyOpenGL, Pillow i requests instaluje install.sh z pakietów systemowych
+# (apt: python3-pygame z obsługą KMS/DRM), a z pip doinstalowuje tylko python-mpv.
+python-mpv>=1.0,<2
+pygame>=2.1
+PyOpenGL>=3.1.6
+Pillow>=9.4
+requests>=2.28

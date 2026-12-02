@@ -1,435 +1,484 @@
 {% extends 'base.html' %}
-{% load static %}
 
 {% block title %}Harmonogram – {{ stand.name }}{% endblock %}
 
 {% block extra_css %}
 <style>
-    /* Kalendarz — szklany kontener z wbudowanego systemu (static/base.css) */
-    .calendar-container {
-        position: relative;
-        border-radius: var(--radius-lg);
-        padding: clamp(1rem, 2.5vw, 2rem);
-        max-width: 1400px;
-        margin: 0 auto;
-    }
-
-    .calendar-header {
+    .sched-toolbar {
         display: flex;
-        justify-content: space-between;
         align-items: center;
-        margin-bottom: 1.5rem;
+        justify-content: space-between;
         flex-wrap: wrap;
-        gap: 1rem;
+        gap: .75rem;
+        margin-bottom: 1rem;
     }
-    .calendar-header h2 {
-        font-size: clamp(1.35rem, 2vw, 1.75rem);
-        margin: 0;
-        text-transform: capitalize;
+    .sched-range { font-size: 1.1rem; font-weight: 600; color: var(--ink); margin: 0; }
+    .sched-nav { display: inline-flex; gap: .35rem; align-items: center; flex-wrap: wrap; }
+    .seg { display: inline-flex; padding: .2rem; border-radius: var(--radius-pill); background: rgba(15, 23, 42, .05); }
+    .seg button {
+        border: 0; background: transparent; color: var(--ink-muted);
+        font-size: .82rem; font-weight: 600; padding: .3rem .85rem; border-radius: var(--radius-pill);
     }
+    .seg button.active { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(15, 23, 42, .12); }
 
-    .nav-button {
-        width: 38px;
-        height: 38px;
-        border-radius: 50%;
-        border: 1px solid rgba(255, 255, 255, .8);
-        background: rgba(255, 255, 255, .6);
-        -webkit-backdrop-filter: blur(12px);
-        backdrop-filter: blur(12px);
-        color: var(--ink-2);
-        font-weight: 600;
-        font-size: .8rem;
-        letter-spacing: -.12em;
-        cursor: pointer;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9), 0 2px 8px -4px rgba(28, 37, 48, .25);
-        transition: background-color .2s var(--ease), transform .15s var(--ease);
-    }
-    .nav-button + .nav-button { margin-left: .35rem; }
-    .nav-button:hover { background: rgba(255, 255, 255, .95); color: var(--ink); }
-    .nav-button:active { transform: scale(.94); }
-
-    .calendar-grid {
+    /* ---------- Widok tygodnia ---------- */
+    .week-scroll { overflow: auto; max-height: 640px; border-radius: var(--radius); background: rgba(255, 255, 255, .35); }
+    .week {
+        --hour: 44px;
         display: grid;
-        grid-template-columns: repeat(7, minmax(0, 1fr));
-        gap: .5rem;
+        grid-template-columns: 3.25rem repeat(7, minmax(84px, 1fr));
+        min-width: 640px;
     }
+    .week-head {
+        position: sticky; top: 0; z-index: 30;
+        padding: .55rem .25rem; text-align: center;
+        font-size: .72rem; font-weight: 600; color: var(--ink-muted);
+        text-transform: uppercase; letter-spacing: .05em;
+        background: rgba(248, 250, 252, .97);
+        -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+        border-bottom: 1px solid var(--glass-divider);
+    }
+    .week-head .num { display: block; font-size: 1.05rem; color: var(--ink); letter-spacing: 0; text-transform: none; }
+    .week-head.today .num {
+        width: fit-content; min-width: 1.9rem; margin: .1rem auto 0; padding: 0 .4rem; color: #fff;
+        background: var(--accent); border-radius: var(--radius-pill);
+    }
+    .week-hours { position: relative; height: calc(var(--hour) * 24); }
+    .week-hours span {
+        position: absolute; right: .45rem; transform: translateY(-50%);
+        font-size: .68rem; color: var(--ink-faint); font-variant-numeric: tabular-nums;
+    }
+    .week-day {
+        position: relative; height: calc(var(--hour) * 24);
+        border-left: 1px solid var(--glass-divider);
+        background-image: linear-gradient(to bottom, var(--glass-divider) 1px, transparent 1px);
+        background-size: 100% var(--hour);
+    }
+    .week-day.today { background-color: rgba(var(--accent-rgb), .04); }
+    .now-line { position: absolute; left: 0; right: 0; height: 2px; background: var(--danger); z-index: 25; pointer-events: none; }
+    .now-line::before {
+        content: ""; position: absolute; left: -4px; top: -3px;
+        width: 8px; height: 8px; border-radius: 50%; background: var(--danger);
+    }
+    .ev {
+        position: absolute; z-index: 1;
+        padding: .2rem .4rem; overflow: hidden;
+        border-radius: 8px; color: #fff; font-size: .72rem; line-height: 1.25;
+        text-decoration: none;
+        box-shadow: 0 2px 6px -2px rgba(15, 23, 42, .35);
+        transition: filter .15s var(--ease);
+    }
+    .ev:hover { color: #fff; filter: brightness(1.08); z-index: 20 !important; }
+    .ev strong { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ev small { display: block; opacity: .85; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ev.is-add { background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.16) 0 6px, transparent 6px 12px); }
+    .ev.is-conflict { outline: 2px solid var(--warning); outline-offset: 1px; }
 
-    .day-name {
-        text-align: center;
-        font-weight: 600;
-        color: var(--ink-muted);
-        padding: .5rem 0;
-        font-size: .72rem;
-        text-transform: uppercase;
-        letter-spacing: .06em;
+    /* ---------- Widok miesiąca ---------- */
+    .month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .4rem; }
+    .month-name { text-align: center; font-size: .72rem; font-weight: 600; color: var(--ink-muted); text-transform: uppercase; letter-spacing: .05em; padding-bottom: .25rem; }
+    .month-cell {
+        min-height: 96px; padding: .35rem; border-radius: 12px;
+        background: rgba(255, 255, 255, .5); overflow: hidden;
+        display: flex; flex-direction: column; gap: .2rem;
     }
+    .month-cell.other { opacity: .45; }
+    .month-cell.today { box-shadow: 0 0 0 2px rgba(var(--accent-rgb), .5); }
+    .month-cell .d { font-size: .8rem; font-weight: 600; color: var(--ink-2); padding-left: .15rem; }
+    .chip {
+        display: block; padding: .1rem .4rem; border-radius: 6px; color: #fff;
+        font-size: .68rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: none;
+    }
+    .chip:hover { color: #fff; filter: brightness(1.08); }
+    .chip-more { font-size: .68rem; color: var(--ink-muted); padding-left: .2rem; }
 
-    .day-cell {
-        position: relative;
-        min-height: 104px;
-        display: flex;
-        flex-direction: column;
-        align-items: stretch;
-        padding: .45rem;
-        overflow: hidden;
-        border-radius: 14px;
-        background: rgba(255, 255, 255, .5);
-        border: 1px solid rgba(255, 255, 255, .75);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8);
-        transition: transform .2s var(--ease), box-shadow .2s var(--ease), background-color .2s var(--ease);
+    /* ---------- Podgląd ---------- */
+    .preview-list { display: flex; flex-direction: column; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+    .preview-item { display: flex; align-items: center; gap: .65rem; }
+    .thumb {
+        flex: none; width: 56px; height: 36px; border-radius: 8px; overflow: hidden;
+        display: grid; place-items: center; background: rgba(15, 23, 42, .06); color: var(--ink-muted);
     }
-    .day-cell:hover {
-        background: rgba(255, 255, 255, .78);
-        transform: translateY(-2px);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), 0 10px 24px -12px rgba(28, 37, 48, .3);
-    }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; }
+    .mode-pill { display: inline-flex; align-items: center; gap: .35rem; font-size: .8rem; font-weight: 600; }
+    .dot { width: .65rem; height: .65rem; border-radius: 50%; flex: none; display: inline-block; }
 
-    .day-number {
-        font-size: .9rem;
-        font-weight: 600;
-        margin-bottom: .35rem;
-        padding-left: .2rem;
-        color: var(--ink-2);
-    }
+    /* ---------- Lista harmonogramów ---------- */
+    .sched-card { height: 100%; }
+    .sched-card .card-body { display: flex; flex-direction: column; gap: .6rem; }
+    .sched-card.is-muted { opacity: .65; }
+    .sched-title { display: flex; align-items: center; gap: .5rem; margin: 0; font-size: 1rem; }
+    .slot-line { font-size: .85rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+    .thumbs { display: flex; gap: .3rem; flex-wrap: wrap; }
+    .thumbs .thumb { width: 44px; height: 28px; border-radius: 6px; font-size: .75rem; }
 
-    .day-cell.other-month {
-        background: rgba(255, 255, 255, .18);
-        border-color: transparent;
-        box-shadow: none;
-        cursor: not-allowed;
-        opacity: .55;
-    }
-    .day-cell.other-month:hover { transform: none; }
-
-    .day-cell.today {
-        border-color: rgba(var(--accent-rgb), .5);
-        box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .14), inset 0 1px 0 rgba(255, 255, 255, .9);
-    }
-    .day-cell.today .day-number {
-        align-self: flex-start;
-        min-width: 1.75rem;
-        padding: .1rem .45rem;
-        text-align: center;
-        color: #fff;
-        border-radius: var(--radius-pill);
-        background: var(--accent);
-    }
-
-    .event-item {
-        width: 100%;
-        color: #fff;
-        padding: .22rem .5rem;
-        border-radius: 8px;
-        font-size: .72rem;
-        font-weight: 500;
-        margin-bottom: .25rem;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        cursor: pointer;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3);
-        transition: filter .2s var(--ease), transform .15s var(--ease);
-    }
-    .event-item:not([style*="background"]) { background-color: var(--accent); }
-    .event-item:hover { filter: brightness(1.08); transform: translateX(1px); }
-
-    @media (max-width: 768px) {
-        .calendar-header { flex-direction: column; align-items: flex-start; }
-        .calendar-grid { gap: .35rem; }
-        .day-cell { min-height: 76px; padding: .3rem; }
-    }
-    @media (max-width: 500px) {
-        .calendar-grid { gap: .25rem; }
-        .day-cell { min-height: 56px; border-radius: 10px; }
-        .day-number { font-size: .78rem; }
-        .event-item { font-size: .6rem; padding: .15rem .3rem; }
-    }
-    @media (min-width: 1600px) {
-        .day-cell { min-height: 140px; }
-        .event-item { font-size: .85rem; }
+    @media (max-width: 575.98px) {
+        .month { gap: .2rem; }
+        .month-cell { min-height: 64px; padding: .2rem; }
+        .chip { font-size: .6rem; padding: .05rem .25rem; }
     }
 </style>
 {% endblock %}
 
-
 {% block content %}
-<div class="container mx-auto p-4 md:p-8">
-  <div class="calendar-container">
-    <div class="calendar-header">
-      <h2 id="current-month-year"></h2>
-      <div>
-        <button id="prev-month" class="nav-button"> << </button>
-        <button id="next-month" class="nav-button"> >> </button>
-      </div>
-        <button type="button" class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#materialSelectModal">
-            <i class="fas fa-plus me-1"></i>Dodaj harmonogram
-        </button>
+<div class="container-fluid">
+    <div class="row mb-4 align-items-center g-3">
+        <div class="col">
+            <nav aria-label="breadcrumb">
+                <ol class="breadcrumb">
+                    <li class="breadcrumb-item">{{ stand.department.store.name }}</li>
+                    <li class="breadcrumb-item">{{ stand.department.name }}</li>
+                    <li class="breadcrumb-item"><a href="{% url 'stand-materials' pk=stand.id %}">{{ stand.name }}</a></li>
+                    <li class="breadcrumb-item active">Harmonogram</li>
+                </ol>
+            </nav>
+            <h2 class="mb-0">Harmonogram emisji – {{ stand.name }}</h2>
+        </div>
+        <div class="col-auto">
+            <a href="{% url 'stand-materials' pk=stand.id %}" class="btn btn-outline-secondary">
+                <i class="fas fa-images me-1"></i>Materiały
+            </a>
+            {% if has_materials %}
+                <a href="{% url 'schedule-create' stand_id=stand.id %}" class="btn btn-primary ms-2">
+                    <i class="fas fa-plus me-1"></i>Nowy harmonogram
+                </a>
+            {% endif %}
+        </div>
     </div>
-    <div class="calendar-grid">
-      <div class="day-name">Pon</div>
-      <div class="day-name">Wt</div>
-      <div class="day-name">Śr</div>
-      <div class="day-name">Czw</div>
-      <div class="day-name">Pt</div>
-      <div class="day-name">Sob</div>
-      <div class="day-name">Ndz</div>
-    </div>
-    <div id="calendar-days" class="calendar-grid">
-      </div>
-  </div>
-</div>
 
-    <div class="modal fade" id="materialSelectModal" tabindex="-1" aria-labelledby="materialSelectModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title" id="materialSelectModalLabel">Wybierz materiały do harmonogramu</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+    {% if not has_materials %}
+        <div class="alert alert-info">
+            <i class="fas fa-info-circle me-2"></i>
+            To stoisko nie ma jeszcze materiałów.
+            <a href="{% url 'material-create' stand_id=stand.id %}" class="alert-link">Dodaj materiał</a>, aby utworzyć harmonogram.
+        </div>
+    {% endif %}
+
+    <div class="alert alert-info small">
+        <i class="fas fa-lightbulb me-2"></i>
+        Materiał <strong>bez harmonogramu</strong> gra zawsze. Materiał <strong>przypisany do harmonogramu</strong>
+        gra tylko w jego godzinach: albo <strong>przejmuje ekran</strong> (grają wtedy tylko materiały harmonogramu), albo
+        <strong>dokłada się</strong> do zwykłej playlisty.
+    </div>
+
+    <div id="conflicts"></div>
+
+    <div class="row g-4">
+        <div class="col-xl-8">
+            <div class="card">
+                <div class="card-body">
+                    <div class="sched-toolbar">
+                        <div class="sched-nav">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="prev" aria-label="Poprzedni"><i class="fas fa-chevron-left"></i></button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="today">Dziś</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="next" aria-label="Następny"><i class="fas fa-chevron-right"></i></button>
+                            <h3 class="sched-range ms-2" id="range"></h3>
+                        </div>
+                        <div class="seg" role="group" aria-label="Widok">
+                            <button type="button" data-view="week" class="active">Tydzień</button>
+                            <button type="button" data-view="month">Miesiąc</button>
+                        </div>
+                    </div>
+                    <div id="calendar" aria-live="polite"></div>
+                </div>
             </div>
-            <form id="materialSelectForm" action="{% url 'schedule-create' stand_id=stand.id %}" method="get">
-                <div class="modal-body">
-                    {% for material in materials %}
-                        <div class="list-group-item list-group-item-action d-flex align-items-center">
-                            <input type="checkbox" name="material_ids" value="{{ material.id }}" class="form-check-input me-3">
-                            <div class="me-3">
-                                {% if material.material_type == 'image' %}
-                                    <img src="{{ material.file_url }}" class="img-fluid rounded" style="max-width: 100px;" alt="Material image" />
-                                {% else %}
-                                    <i class="fas fa-film fa-2x text-danger"></i>
-                                {% endif %}
+        </div>
+
+        <div class="col-xl-4">
+            <div class="card">
+                <div class="card-header">
+                    <h5 class="mb-0"><i class="fas fa-tv me-2"></i>Co gra na ekranie</h5>
+                </div>
+                <div class="card-body">
+                    <div class="d-flex gap-2 mb-3">
+                        <input type="datetime-local" class="form-control" id="previewAt" aria-label="Moment podglądu">
+                        <button type="button" class="btn btn-outline-secondary" id="previewNow">Teraz</button>
+                    </div>
+                    <div id="preview"><div class="text-muted small">Ładowanie…</div></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <h4 class="mt-5 mb-3">Harmonogramy</h4>
+    {% if schedules %}
+        <div class="row g-3">
+            {% for s in schedules %}
+                <div class="col-md-6 col-xxl-4">
+                    <div class="card sched-card {% if s.status_code == 'disabled' or s.status_code == 'ended' %}is-muted{% endif %}" id="schedule-{{ s.id }}">
+                        <div class="card-body">
+                            <div class="d-flex justify-content-between align-items-start gap-2">
+                                <h5 class="sched-title"><span class="dot" style="background: {{ s.color }}"></span>{{ s.name }}</h5>
+                                <span class="badge {% if s.status_code == 'live' %}bg-success{% elif s.status_code == 'upcoming' %}bg-info{% elif s.status_code == 'empty' %}bg-warning{% else %}bg-secondary{% endif %}">{{ s.status_label }}</span>
+                            </div>
+                            <div class="d-flex flex-wrap gap-2">
+                                <span class="badge {% if s.mode == 'replace' %}bg-primary{% else %}bg-secondary{% endif %}">
+                                    <i class="fas {% if s.mode == 'replace' %}fa-expand{% else %}fa-plus{% endif %} me-1"></i>{{ s.get_mode_display }}
+                                </span>
+                                <span class="badge bg-secondary">Priorytet {{ s.priority }}</span>
                             </div>
                             <div>
-                                <h6 class="mb-1">{{ material.get_material_type_display }} #{{ material.id }}</h6>
-                                <small>Dodano: {{ material.created_at|date:"d.m.Y" }}</small>
+                                {% for slot in s.slots.all %}
+                                    <div class="slot-line"><i class="far fa-clock me-1 text-muted"></i>{{ slot.weekdays_display }} · {{ slot.time_display }}</div>
+                                {% endfor %}
+                                <div class="slot-line text-muted">
+                                    <i class="far fa-calendar me-1"></i>
+                                    {% if s.valid_from %}od {{ s.valid_from|date:"d.m.Y" }} {% endif %}{% if s.valid_to %}do {{ s.valid_to|date:"d.m.Y" }}{% else %}bezterminowo{% endif %}
+                                </div>
+                            </div>
+                            <div class="thumbs">
+                                {% for link in s.material_links.all %}
+                                    <span class="thumb" title="{{ link.material.label }}">
+                                        {% if link.material.thumbnail_url %}
+                                            <img src="{{ link.material.thumbnail_url }}" alt="" loading="lazy">
+                                        {% else %}
+                                            <i class="fas fa-film"></i>
+                                        {% endif %}
+                                    </span>
+                                {% empty %}
+                                    <span class="text-muted small">Brak materiałów</span>
+                                {% endfor %}
+                            </div>
+                            <div class="mt-auto d-flex gap-2">
+                                <a href="{% url 'schedule-update' pk=s.id %}" class="btn btn-sm btn-outline-primary"><i class="fas fa-edit me-1"></i>Edytuj</a>
+                                <a href="{% url 'schedule-delete' pk=s.id %}" class="btn btn-sm btn-outline-danger"><i class="fas fa-trash me-1"></i>Usuń</a>
                             </div>
                         </div>
-                        <br>
-                    {% empty %}
-                        <div class="alert alert-info mb-0">
-                            Brak materiałów reklamowych dla tego stoiska.
-                            <a href="{% url 'material-create' stand_id=stand.id %}" class="alert-link">Dodaj materiał</a>, aby utworzyć harmonogram.
-                        </div>
-                    {% endfor %}
+                    </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Anuluj</button>
-                    <button type="submit" class="btn btn-primary" id="createScheduleBtn">Dodaj harmonogram</button>
-                </div>
-            </form>
+            {% endfor %}
         </div>
-    </div>
-</div>
-
-<div class="modal fade" id="scheduleDetailsModal" tabindex="-1" aria-labelledby="scheduleDetailsModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title" id="scheduleDetailsModalLabel">Szczegóły harmonogramu</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-            </div>
-            <div class="modal-body" id="scheduleDetailsContent">
-                </div>
-            <div class="modal-footer">
-                <a href="#" id="editScheduleLink" class="btn btn-primary">Edytuj</a>
-                <a href="#" id="deleteScheduleLink" class="btn btn-danger">Usuń</a>
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Zamknij</button>
-            </div>
-        </div>
-    </div>
+    {% else %}
+        <div class="card"><div class="card-body text-muted">
+            Brak harmonogramów — na ekranie grają wszystkie aktywne materiały w ustalonej kolejności.
+        </div></div>
+    {% endif %}
 </div>
 {% endblock %}
 
 {% block extra_js %}
 <script>
-    const standId = {{ stand.pk }};
-    const calendarDays = document.getElementById('calendar-days');
-    const currentMonthYear = document.getElementById('current-month-year');
-    const prevMonthBtn = document.getElementById('prev-month');
-    const nextMonthBtn = document.getElementById('next-month');
+(() => {
+    const OCC_URL = "{% url 'api-schedule-occurrences' stand_id=stand.pk %}";
+    const PREVIEW_URL = "{% url 'api-playlist-preview' stand_id=stand.pk %}";
+    const EDIT_URL = "{% url 'schedule-update' pk=0 %}".replace('/0/', '/{id}/');
+    const DAY_NAMES = ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd'];
+    const DAY_MS = 86400000;
+    const HOUR_PX = 44;
 
-    let currentDate = new Date();
+    const $cal = document.getElementById('calendar');
+    const $range = document.getElementById('range');
+    let view = 'week';
+    let anchor = startOfDay(new Date());
 
-    const fetchEvents = async (year, month) => {
-        const startDate = new Date(year, month, 1).toISOString();
-        const endDate = new Date(year, month + 1, 0, 23, 59, 59).toISOString();
-        const response = await fetch(`/advertisements/api/stand/${standId}/schedule/events/?start=${startDate}&end=${endDate}`);
-        const events = await response.json();
-        return events;
-    };
+    // Godziny z API są w czasie sklepu — czytamy je dosłownie, bez przeliczania stref przeglądarki
+    function parseLocal(iso) {
+        const [d, t] = iso.split('T');
+        const [y, m, day] = d.split('-').map(Number);
+        const [hh, mm] = t.split(':').map(Number);
+        return new Date(y, m - 1, day, hh, mm);
+    }
+    function startOfDay(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+    function addDays(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
+    function mondayOf(d) { return addDays(startOfDay(d), -((d.getDay() + 6) % 7)); }
+    function pad(n) { return String(n).padStart(2, '0'); }
+    function ymd(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+    function hm(d) { return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+    function sameDay(a, b) { return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); }
+    function esc(s) { const el = document.createElement('span'); el.textContent = s; return el.innerHTML.replace(/"/g, '&quot;'); }
 
-    const renderCalendar = async () => {
-        calendarDays.innerHTML = '';
-        const year = currentDate.getFullYear();
-        const month = currentDate.getMonth();
-
-        currentMonthYear.innerText = `${currentDate.toLocaleString('pl-PL', { month: 'long' })} ${year}`;
-
-        const firstDayOfMonth = new Date(year, month, 1);
-        const lastDayOfMonth = new Date(year, month + 1, 0);
-
-        const firstDayOfWeek = (firstDayOfMonth.getDay() + 6) % 7; // Przesunięcie na poniedziałek jako pierwszy dzień
-
-        // Pobranie danych o emisjach dla bieżącego miesiąca
-        const allEvents = await fetchEvents(year, month);
-        console.log("DEBUG: Pobrane eventy z API:", allEvents);
-
-        // Zapisz unikalne kolory dla każdego harmonogramu
-        const scheduleColors = {};
-
-        // Dodawanie pustych komórek dla dni poprzedniego miesiąca
-        for (let i = 0; i < firstDayOfWeek; i++) {
-            const emptyCell = document.createElement('div');
-            emptyCell.classList.add('day-cell', 'other-month');
-            calendarDays.appendChild(emptyCell);
+    function visibleRange() {
+        if (view === 'week') {
+            const start = mondayOf(anchor);
+            return { start, end: addDays(start, 6) };
         }
+        const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+        const start = mondayOf(first);
+        return { start, end: addDays(start, 41), first };
+    }
 
-        // Dodawanie komórek z dniami miesiąca
-        for (let day = 1; day <= lastDayOfMonth.getDate(); day++) {
-            const dayCell = document.createElement('div');
-            dayCell.classList.add('day-cell');
-            dayCell.innerHTML = `<span class="day-number">${day}</span>`;
-
-            const currentDay = new Date(year, month, day);
-            if (currentDay.toDateString() === new Date().toDateString()) {
-                dayCell.classList.add('today');
-            }
-
-            // Filtrowanie i wyświetlanie wydarzeń dla danego dnia
-            const eventsForDay = allEvents.filter(event => {
-                const startDate = new Date(event.start);
-                const endDate = new Date(event.end);
-                
-                // Porównaj tylko części datowe (rok, miesiąc, dzień), ignorując czas
-                const startDateOnly = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
-                const endDateOnly = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
-                const currentDayOnly = new Date(currentDay.getFullYear(), currentDay.getMonth(), currentDay.getDate());
-                
-                const isInDay = (currentDayOnly >= startDateOnly && currentDayOnly <= endDateOnly);
-                
-                if (isInDay) {
-                    console.log(`DEBUG: Event "${event.title}" pasuje do dnia ${currentDay.toISOString().slice(0,10)} (start: ${event.start}, end: ${event.end})`);
-                }
-                return isInDay;
-            });
-
-            if (eventsForDay.length === 0) {
-                console.log(`DEBUG: Brak eventów dla dnia ${currentDay.toISOString().slice(0,10)}`);
-            }
-
-            eventsForDay.forEach(event => {
-                const eventItem = document.createElement('div');
-                eventItem.classList.add('event-item');
-                eventItem.innerText = event.title;
-                eventItem.title = event.title;
-
-                eventItem.onclick = () => {
-                    showScheduleDetails(event.id);
-                };
-
-                // Użycie unikalnego koloru dla danego harmonogramu
-                if (!scheduleColors[event.id]) {
-                    scheduleColors[event.id] = event.backgroundColor;
-                }
-                eventItem.style.backgroundColor = scheduleColors[event.id];
-
-                console.log(`DEBUG: Dodaję event "${event.title}" do dnia ${currentDay.toISOString().slice(0,10)}`);
-
-                dayCell.appendChild(eventItem);
-            });
-
-            calendarDays.appendChild(dayCell);
+    let requestId = 0;
+    async function load() {
+        const r = visibleRange();
+        const id = ++requestId;
+        renderRangeLabel(r);
+        $cal.innerHTML = '<div class="text-muted small py-4 text-center">Ładowanie…</div>';
+        try {
+            const res = await fetch(`${OCC_URL}?start=${ymd(r.start)}&end=${ymd(r.end)}`, { credentials: 'same-origin' });
+            if (!res.ok) throw new Error(res.status);
+            const data = await res.json();
+            if (id !== requestId) return;  // użytkownik zdążył przełączyć zakres
+            const occ = data.occurrences.map(o => ({
+                ...o, s: data.schedules[o.schedule_id], start: parseLocal(o.start), end: parseLocal(o.end),
+            }));
+            const conflicted = new Set(data.conflicts.flatMap(c => c.schedule_ids));
+            renderConflicts(data);
+            view === 'week' ? renderWeek(r, occ, conflicted) : renderMonth(r, occ);
+        } catch (e) {
+            if (id === requestId) $cal.innerHTML = '<div class="alert alert-danger mb-0">Nie udało się pobrać harmonogramu.</div>';
         }
-    };
+    }
 
-        // Obsługa nawigacji
-        prevMonthBtn.addEventListener('click', () => {
-            currentDate.setMonth(currentDate.getMonth() - 1);
-            renderCalendar();
+    function renderRangeLabel(r) {
+        if (view === 'week') {
+            const opts = { day: 'numeric', month: 'short' };
+            $range.textContent = `${r.start.toLocaleDateString('pl-PL', opts)} – ${r.end.toLocaleDateString('pl-PL', { ...opts, year: 'numeric' })}`;
+        } else {
+            const label = r.first.toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' });
+            $range.textContent = label.charAt(0).toUpperCase() + label.slice(1);
+        }
+    }
+
+    function renderConflicts(data) {
+        const box = document.getElementById('conflicts');
+        if (!data.conflicts.length) { box.innerHTML = ''; return; }
+        const items = data.conflicts.slice(0, 5).map(c => {
+            const [a, b] = c.schedule_ids.map(id => esc(data.schedules[id].name));
+            const s = parseLocal(c.start), e = parseLocal(c.end);
+            return `<li><strong>${a}</strong> i <strong>${b}</strong> — ${s.toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'short' })} ${hm(s)}–${hm(e)}</li>`;
+        }).join('');
+        const more = data.conflicts.length > 5 ? `<li>…i ${data.conflicts.length - 5} więcej</li>` : '';
+        box.innerHTML = `<div class="alert alert-warning small"><i class="fas fa-exclamation-triangle me-2"></i>
+            Te harmonogramy przejmują ekran w tym samym czasie i mają ten sam priorytet, więc ich materiały zostaną połączone.
+            Jeśli jeden ma wygrywać, nadaj mu wyższy priorytet.<ul class="mb-0 mt-1">${items}${more}</ul></div>`;
+    }
+
+    // Dzieli wystąpienia na kawałki w obrębie dnia i przydziela kolumny, żeby nakładające się nie zasłaniały się
+    function segmentsForDay(day, occ) {
+        const dayEnd = addDays(day, 1);
+        const segs = occ.filter(o => o.start < dayEnd && o.end > day).map(o => ({
+            o, start: o.start < day ? day : o.start, end: o.end > dayEnd ? dayEnd : o.end,
+        })).sort((a, b) => a.start - b.start || b.end - a.end);
+        let group = [], lanesEnd = [], groupEnd = 0;
+        const close = () => { const n = lanesEnd.length || 1; group.forEach(g => g.lanes = n); };
+        segs.forEach(seg => {
+            if (group.length && seg.start >= groupEnd) { close(); group = []; lanesEnd = []; }
+            let lane = lanesEnd.findIndex(end => end <= seg.start);
+            if (lane === -1) { lane = lanesEnd.length; lanesEnd.push(seg.end); } else { lanesEnd[lane] = seg.end; }
+            seg.lane = lane;
+            group.push(seg);
+            groupEnd = Math.max(groupEnd, seg.end);
         });
+        if (group.length) close();
+        return segs;
+    }
 
-        nextMonthBtn.addEventListener('click', () => {
-            currentDate.setMonth(currentDate.getMonth() + 1);
-            renderCalendar();
+    function evTitle(o) {
+        return `${o.s.name}\n${o.start.toLocaleDateString('pl-PL')} ${hm(o.start)} – ${o.end.toLocaleDateString('pl-PL')} ${hm(o.end)}\n${o.s.mode_display} · priorytet ${o.s.priority}`;
+    }
+
+    function renderWeek(r, occ, conflicted) {
+        const today = startOfDay(new Date());
+        const days = [...Array(7)].map((_, i) => addDays(r.start, i));
+        let html = '<div class="week-scroll" id="weekScroll"><div class="week"><div class="week-head"></div>';
+        days.forEach((d, i) => {
+            html += `<div class="week-head ${sameDay(d, today) ? 'today' : ''}">${DAY_NAMES[i]}<span class="num">${d.getDate()}</span></div>`;
         });
+        html += '<div class="week-hours">' + [...Array(23)].map((_, h) =>
+            `<span style="top: calc(var(--hour) * ${h + 1})">${pad(h + 1)}:00</span>`).join('') + '</div>';
+        days.forEach(d => {
+            html += `<div class="week-day ${sameDay(d, today) ? 'today' : ''}">`;
+            segmentsForDay(d, occ).forEach(seg => {
+                const top = (seg.start - d) / DAY_MS * 100;
+                const height = Math.max((seg.end - seg.start) / DAY_MS * 100, 1.6);
+                // Do dwóch nakładających się bloków dzielimy szerokość; przy większej liczbie układamy kaskadowo,
+                // żeby każdy blok był na tyle szeroki, by dało się przeczytać nazwę
+                const pos = seg.lanes <= 2
+                    ? `left:calc(${seg.lane * 100 / seg.lanes}% + 2px);width:calc(${100 / seg.lanes}% - 4px)`
+                    : `left:${2 + seg.lane * 14}px;width:calc(100% - ${4 + seg.lane * 14}px);z-index:${seg.lane + 1}`;
+                const cls = ['ev', seg.o.s.mode === 'add' ? 'is-add' : '', conflicted.has(seg.o.schedule_id) ? 'is-conflict' : ''].join(' ');
+                html += `<a class="${cls}" href="${EDIT_URL.replace('{id}', seg.o.schedule_id)}" title="${esc(evTitle(seg.o))}"
+                    style="top:${top}%;height:${height}%;${pos};background-color:${seg.o.s.color}">
+                    <strong>${esc(seg.o.s.name)}</strong><small>${hm(seg.o.start)}–${hm(seg.o.end)}</small></a>`;
+            });
+            if (sameDay(d, today)) {
+                html += `<div class="now-line" style="top:${(new Date() - d) / DAY_MS * 100}%"></div>`;
+            }
+            html += '</div>';
+        });
+        $cal.innerHTML = html + '</div></div>';
 
-        function getRepeatTypeDisplay(repeatType) {
-            const repeatTypes = {
-                'none': 'Bez powtarzania',
-                'daily': 'Codziennie',
-                'weekly': 'Co tydzień',
-                'monthly': 'Co miesiąc',
-                'custom': 'Niestandardowy'
-            };
+        // Przewiń do pierwszej emisji w tygodniu (najpóźniej 7:00)
+        const hours = occ.map(o => o.start < r.start ? 0 : o.start.getHours());
+        const first = Math.min(7, ...hours);
+        document.getElementById('weekScroll').scrollTop = Math.max(0, first - .5) * HOUR_PX;
+    }
 
-            return repeatTypes[repeatType] || repeatType;
+    function renderMonth(r, occ) {
+        const today = startOfDay(new Date());
+        let html = '<div class="month">' + DAY_NAMES.map(n => `<div class="month-name">${n}</div>`).join('');
+        for (let i = 0; i < 42; i++) {
+            const d = addDays(r.start, i);
+            const items = occ.filter(o => sameDay(o.start, d));
+            const shown = items.slice(0, 3).map(o =>
+                `<a class="chip" href="${EDIT_URL.replace('{id}', o.schedule_id)}" title="${esc(evTitle(o))}" style="background:${o.s.color}">${hm(o.start)} ${esc(o.s.name)}</a>`
+            ).join('');
+            const more = items.length > 3 ? `<span class="chip-more">+${items.length - 3} więcej</span>` : '';
+            html += `<div class="month-cell ${d.getMonth() !== r.first.getMonth() ? 'other' : ''} ${sameDay(d, today) ? 'today' : ''}">
+                <span class="d">${d.getDate()}</span>${shown}${more}</div>`;
         }
+        $cal.innerHTML = html + '</div>';
+    }
 
-    function showScheduleDetails(scheduleId) {
-            const modalBody = document.getElementById('scheduleDetailsContent');
-            const editLink = document.getElementById('editScheduleLink');
-            const deleteLink = document.getElementById('deleteScheduleLink');
+    function setView(next) {
+        view = next;
+        document.querySelectorAll('.seg button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+        try { localStorage.setItem('schedule_view', view); } catch (e) {}
+        load();
+    }
 
-            // Aktualizacja linków
-            editLink.href = `/advertisements/schedule/${scheduleId}/update/`;
-            deleteLink.href = `/advertisements/schedule/${scheduleId}/delete/`;
+    document.getElementById('prev').onclick = () => {
+        anchor = view === 'week' ? addDays(anchor, -7) : new Date(anchor.getFullYear(), anchor.getMonth() - 1, 1);
+        load();
+    };
+    document.getElementById('next').onclick = () => {
+        anchor = view === 'week' ? addDays(anchor, 7) : new Date(anchor.getFullYear(), anchor.getMonth() + 1, 1);
+        load();
+    };
+    document.getElementById('today').onclick = () => { anchor = startOfDay(new Date()); load(); };
+    document.querySelectorAll('.seg button').forEach(btn => btn.onclick = () => setView(btn.dataset.view));
 
-            // Pokaż modal z placeholderem
-            modalBody.innerHTML = `<div class="text-center"><div class="spinner-border" role="status"><span class="visually-hidden">Ładowanie...</span></div></div>`;
+    let savedView = 'week';
+    try { savedView = localStorage.getItem('schedule_view') === 'month' ? 'month' : 'week'; } catch (e) {}
+    setView(savedView);
 
-            // Wykonaj zapytanie AJAX do pobrania szczegółów
-            fetch(`/advertisements/api/schedule/${scheduleId}/`)
-                .then(response => {
-                    if (!response.ok) {
-                        throw new Error(`HTTP error! Status: ${response.status}`);
-                    }
-                    return response.json();
-                })
-                .then(data => {
-                    const repeatType = getRepeatTypeDisplay(data.repeat_type);
-                    const priority = data.priority;
+    // ---------- Podgląd „co gra” ----------
+    const $at = document.getElementById('previewAt');
+    const $preview = document.getElementById('preview');
+    const MODE_TEXT = {
+        base: 'Zwykła playlista',
+        add: 'Zwykła playlista + materiały z harmonogramu',
+        replace: 'Harmonogram przejmuje ekran',
+    };
+    function setNow() { const n = new Date(); $at.value = `${ymd(n)}T${hm(n)}`; }
 
-                    // Generuj HTML dla materiałów
-                    let materialsListHtml = '<ul class="list-unstyled">';
-                    data.materials.forEach(mat => {
-                        materialsListHtml += `<li>${mat.type} (ID: ${mat.id})</li>`;
-                    });
-                    materialsListHtml += '</ul>';
-
-                    const startDate = new Date(data.start_date).toLocaleDateString('pl-PL');
-                    const endDate = data.end_date ? new Date(data.end_date).toLocaleDateString('pl-PL') : 'Bezterminowo';
-
-                    // Format czasów z uwzględnieniem harmonogramu nocnego
-                    let timeDisplay = '';
-                    if (data.is_overnight) {
-                        timeDisplay = `${data.start_time.substring(0,5)}–${data.end_time.substring(0,5)} (przez północ)`;
-                    } else {
-                        timeDisplay = `${data.start_time.substring(0,5)}–${data.end_time.substring(0,5)}`;
-                    }
-
-                    modalBody.innerHTML = `
-                        <div>
-                            <h5>${data.name}</h5>
-                            <hr>
-                            <p class="kv"><strong>Materiał(y)</strong></p>
-                            ${materialsListHtml}
-                            <p class="kv"><strong>Okres emisji</strong> ${startDate} do ${endDate}</p>
-                            <p class="kv"><strong>Godziny emisji</strong> ${timeDisplay}</p>
-                            <p class="kv"><strong>Typ powtarzania</strong> ${repeatType}</p>
-                            <p class="kv"><strong>Priorytet</strong> ${priority}/10</p>
-                            <p class="kv"><strong>Status</strong> ${data.is_active ? '<span class="badge bg-success">Aktywny</span>' : '<span class="badge bg-secondary">Nieaktywny</span>'}</p>
-                        </div>
-                    `;
-                })
-                .catch(error => {
-                    console.error('Error fetching schedule details:', error);
-                    modalBody.innerHTML = `<div class="alert alert-danger">Błąd podczas pobierania danych: ${error.message}</div>`;
-                });
-
-            const modal = new bootstrap.Modal(document.getElementById('scheduleDetailsModal'));
-            modal.show();
+    async function loadPreview() {
+        try {
+            const res = await fetch(`${PREVIEW_URL}?at=${encodeURIComponent($at.value)}`, { credentials: 'same-origin' });
+            if (!res.ok) throw new Error(res.status);
+            const p = await res.json();
+            const sched = p.schedules.map(s =>
+                `<span class="mode-pill me-2"><span class="dot" style="background:${s.color}"></span>${esc(s.name)}</span>`).join('');
+            const list = p.materials.length
+                ? '<ol class="preview-list">' + p.materials.map(m => `<li class="preview-item">
+                        <span class="thumb">${m.url ? `<img src="${m.url}" alt="" loading="lazy">` : '<i class="fas fa-film"></i>'}</span>
+                        <span><strong>${esc(m.label)}</strong><br><small class="text-muted">${m.duration} s</small></span></li>`).join('') + '</ol>'
+                : '<div class="alert alert-warning small mb-0">W tym momencie ekran nie ma nic do wyświetlenia.</div>';
+            let next = '';
+            if (p.next_change_at) {
+                const n = parseLocal(p.next_change_at);
+                next = `<p class="small text-muted mt-3 mb-0"><i class="fas fa-forward me-1"></i>Następna zmiana:
+                    ${n.toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'short' })} ${hm(n)}</p>`;
+            }
+            $preview.innerHTML = `<p class="mb-2"><strong>${MODE_TEXT[p.mode]}</strong></p>${sched ? `<p class="mb-3">${sched}</p>` : ''}${list}${next}`;
+        } catch (e) {
+            $preview.innerHTML = '<div class="alert alert-danger small mb-0">Nie udało się pobrać podglądu.</div>';
         }
-
-    // Początkowe renderowanie
-    renderCalendar();
+    }
+    $at.addEventListener('change', loadPreview);
+    document.getElementById('previewNow').onclick = () => { setNow(); loadPreview(); };
+    setNow();
+    loadPreview();
+})();
 </script>
 {% endblock %}

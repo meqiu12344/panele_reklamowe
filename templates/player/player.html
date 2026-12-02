@@ -215,6 +215,20 @@
         let transitionType = "{{ stand.transition_animation }}";
         let isPlaying = false;
         let isOnline = true;
+        let playlistVersion = null;
+        let nextChangeTimer = null;
+
+        // Harmonogram: przeładuj odtwarzacz dokładnie wtedy, gdy zaczyna się lub kończy emisja
+        function scheduleNextChange(nextChangeAt) {
+            clearTimeout(nextChangeTimer);
+            if (!nextChangeAt) return;
+            const delay = new Date(nextChangeAt).getTime() - Date.now() + 1000;
+            if (!(delay > 0)) return;
+            // setTimeout nie obsługuje opóźnień > ~24,8 dnia; dalsze zmiany złapie okresowe odświeżanie
+            if (delay < 2147483647) {
+                nextChangeTimer = setTimeout(() => window.location.reload(), delay);
+            }
+        }
 
         // Show error screen with message
         function showError(message) {
@@ -309,6 +323,13 @@
 
                 const data = await response.json();
 
+                // Playlista się nie zmieniła — nie przebudowujemy karuzeli (okresowe sprawdzanie)
+                if (playlistVersion !== null) {
+                    if (data.playlist_version !== playlistVersion) window.location.reload();
+                    return;
+                }
+                playlistVersion = data.playlist_version;
+                scheduleNextChange(data.next_change_at);
 
                 if (!data.materials || data.materials.length === 0) {
                     showError('Brak materiałów do wyświetlenia dla tego stoiska.');
@@ -331,9 +352,6 @@
 
                 // Report initial status
                 await reportStatus();
-
-                // Set up periodic status reporting
-                setInterval(reportStatus, 60000); // Every minute
 
             } catch (error) {
                 console.error('Error loading materials:', error);

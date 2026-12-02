@@ -8,7 +8,7 @@ from django.utils.decorators import method_decorator
 from django.contrib import messages
 from rest_framework.authtoken.models import Token
 
-from .forms import LoginForm, RegistrationForm
+from .forms import LoginForm
 from .models import User
 
 class CustomLoginView(LoginView):
@@ -21,21 +21,6 @@ class CustomLoginView(LoginView):
     
     def form_invalid(self, form):
         messages.error(self.request, "Nieprawidłowa nazwa użytkownika lub hasło.")
-        return super().form_invalid(form)
-
-class RegisterView(CreateView):
-    model = User
-    template_name = 'accounts/register.html'
-    form_class = RegistrationForm
-    success_url = reverse_lazy('login')
-    
-    def form_valid(self, form):
-        response = super().form_valid(form)
-        messages.success(self.request, "Rejestracja zakończona sukcesem. Możesz się teraz zalogować.")
-        return response
-    
-    def form_invalid(self, form):
-        messages.error(self.request, "Wystąpił błąd podczas rejestracji.")
         return super().form_invalid(form)
 
 class CustomLogoutView(LogoutView):
