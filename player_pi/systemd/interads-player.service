@@ -1,0 +1,35 @@
+[Unit]
+Description=Inter Ads — odtwarzacz reklam
+After=network-online.target systemd-user-sessions.service
+Wants=network-online.target
+# Odtwarzacz zajmuje pierwszą konsolę (ekran HDMI)
+Conflicts=getty@tty1.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=interads
+Group=interads
+SupplementaryGroups=video render input audio tty
+WorkingDirectory=/opt/interads-player
+Environment=PYTHONUNBUFFERED=1
+Environment=PYGAME_HIDE_SUPPORT_PROMPT=1
+Environment=SDL_VIDEODRIVER=kmsdrm
+Environment=PYOPENGL_PLATFORM=egl
+ExecStart=/opt/interads-player/venv/bin/python -m interads_player --config /etc/interads-player/config.toml
+# Zawsze wstawaj po awarii; watchdog restartuje odtwarzacz, gdy pętla obrazu się zawiesi
+Restart=always
+RestartSec=3
+WatchdogSec=60
+TimeoutStartSec=180
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

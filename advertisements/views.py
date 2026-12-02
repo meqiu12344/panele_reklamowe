@@ -12,7 +12,6 @@ from rest_framework.authtoken.models import Token
 from django.contrib.auth.mixins import LoginRequiredMixin
 from datetime import datetime, timedelta
 import io
-import random
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 from reportlab.lib.pagesizes import letter, landscape
 from reportlab.lib import colors
@@ -25,33 +24,76 @@ import cloudinary.uploader
 import cloudinary.utils
 import time
 
-from .models import Store, Department, Stand, AdvertisementMaterial, EmissionSchedule, VIDEO_DELIVERY_TRANSFORMATION, VIDEO_DELIVERY_FORMAT
-from accounts.permissions import SuperadminRequiredMixin, StoreAdminRequiredMixin, EditorRequiredMixin, StoreAccessMixin
-from .forms import AdvertisementMaterialForm, StandAnimationForm, EmissionScheduleForm, MaterialReportForm, MaterialBulkForm, ALLOWED_UPLOAD_FORMATS
+from .models import Store, Department, Stand, AdvertisementMaterial, Schedule, ActivityLog, EAGER_VIDEO_VERSIONS
+from . import scheduling, activity
+from accounts.permissions import (SuperadminRequiredMixin, StoreAdminRequiredMixin, EditorRequiredMixin, StoreAccessMixin,
+                                  can_manage_stand, manageable_stands)
+from .forms import AdvertisementMaterialForm, StandAnimationForm, ScheduleForm, ScheduleSlotFormSet, MaterialReportForm, MaterialBulkForm, ALLOWED_UPLOAD_FORMATS
+from django.utils import timezone
 from django.utils.timezone import now
 
 
 class PlayerView(TemplateView):
     template_name = 'player/player.html'
 
-    def dispatch(self, request, *args, **kwargs):
-        # Aktualizacja harmonogramów
-        from advertisements.models import EmissionSchedule
-        schedules = EmissionSchedule.objects.filter(is_active=True)
-        for schedule in schedules:
-            schedule.apply_schedule()
-        return super().dispatch(request, *args, **kwargs)
+
+class ActivityCreateMixin:
+    """CreateView: po zapisie dopisuje do historii wpis „Dodano”."""
+
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        activity.record(self.request.user, ActivityLog.ACTION_CREATE, self.object)
+        return response
 
 
-class StandMaterialsView(LoginRequiredMixin, DetailView):
+class ActivityUpdateMixin:
+    """UpdateView: zapamiętuje stan przed edycją i zapisuje w historii, co się zmieniło."""
+
+    def get_object(self, queryset=None):
+        obj = super().get_object(queryset)
+        self._activity_before = activity.snapshot(obj)
+        return obj
+
+    def log_update(self):
+        before = getattr(self, '_activity_before', {})
+        # Świeży odczyt z bazy (bez buforów prefetch), żeby porównać faktycznie zapisany stan
+        fresh = type(self.object).objects.get(pk=self.object.pk)
+        activity.record(self.request.user, ActivityLog.ACTION_UPDATE, self.object,
+                        changes=activity.diff(before, activity.snapshot(fresh)))
+
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        self.log_update()
+        return response
+
+
+class ActivityDeleteMixin:
+    """DeleteView: zapisuje wpis „Usunięto” i pokazuje komunikat (Django 4+ woła form_valid, nie delete)."""
+    success_message = ''
+
+    def form_valid(self, form):
+        obj = self.object
+        activity.record(self.request.user, ActivityLog.ACTION_DELETE, obj)
+        message = self.get_success_message(obj)
+        response = super().form_valid(form)
+        if message:
+            messages.success(self.request, message)
+        return response
+
+    def get_success_message(self, obj):
+        return self.success_message
+
+
+class StandMaterialsView(StoreAccessMixin, DetailView):
+    """Panel stoiska — tylko dla osób, które mogą nim zarządzać (nie dla odtwarzaczy i obcych kont)."""
     model = Stand
     template_name = 'advertisements/stand_materials.html'
     context_object_name = 'stand'
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context['materials'] = self.object.materials.all().order_by('order')
-        context['form'] = AdvertisementMaterialForm(initial={'stand': self.object})
+        context['materials'] = self.object.materials.all().order_by('order').prefetch_related('schedules')
+        context['form'] = AdvertisementMaterialForm(initial={'stand': self.object}, user=self.request.user)
         token, created = Token.objects.get_or_create(user=self.request.user)
         context['token'] = token.key
         return context
@@ -70,12 +112,17 @@ def update_material_order(request, stand_id):
 
     try:
         materials_order = request.POST.getlist('materials[]')
+        changed = False
         for idx, material_id in enumerate(materials_order):
             material = AdvertisementMaterial.objects.get(pk=material_id)
             if material.stand != stand:
                 return JsonResponse({'status': 'error', 'message': 'Niedozwolona operacja'}, status=400)
-            material.order = idx
-            material.save()
+            if material.order != idx:
+                material.order = idx
+                material.save(update_fields=['order', 'updated_at'])
+                changed = True
+        if changed:
+            activity.record(user, ActivityLog.ACTION_REORDER, stand, note='Zmieniono kolejność materiałów')
         return JsonResponse({'status': 'success'})
     except Exception as e:
         return JsonResponse({'status': 'error', 'message': str(e)}, status=400)
@@ -90,8 +137,8 @@ def material_upload_signature(request):
     nie opuszcza serwera. Po wysyłce formularz przesyła tylko podpisany wynik,
     który weryfikuje AdvertisementMaterialForm.
     """
-    user = request.user
-    if not (user.is_superadmin() or user.is_store_admin() or user.is_editor()):
+    # Tylko konta, które faktycznie zarządzają jakimś stoiskiem (nie np. edytor bez przypisania)
+    if not manageable_stands(request.user).exists():
         return JsonResponse({'status': 'error', 'message': 'Brak uprawnień'}, status=403)
 
     resource_type = request.POST.get('resource_type')
@@ -106,8 +153,8 @@ def material_upload_signature(request):
     }
     if resource_type == 'video':
         # Wersja mp4 (używana przez odtwarzacz) generuje się w tle, nie blokując wysyłki
-        params['eager'] = cloudinary.utils.build_eager(
-            [{**VIDEO_DELIVERY_TRANSFORMATION, 'format': VIDEO_DELIVERY_FORMAT}])
+        # mp4 dla przeglądarki + HEVC 4K dla Raspberry Pi
+        params['eager'] = cloudinary.utils.build_eager(EAGER_VIDEO_VERSIONS)
         params['eager_async'] = 'true'
     params['signature'] = cloudinary.utils.api_sign_request(params, config.api_secret)
 
@@ -118,10 +165,7 @@ def material_upload_signature(request):
     })
 
 
-def _can_manage_stand(user, stand):
-    return (user.is_superadmin()
-            or (user.is_store_admin() and user.managed_store_id == stand.department.store_id)
-            or (user.is_editor() and user.managed_stand_id == stand.id))
+_can_manage_stand = can_manage_stand
 
 
 @require_POST
@@ -147,17 +191,22 @@ def material_bulk_create(request):
         last = stand.materials.aggregate(Max('order'))['order__max']
         next_order = 0 if last is None else last + 1
         created = []
-        for file_value, resource_type in form.cleaned_data['uploads']:
+        for file_value, resource_type, meta in form.cleaned_data['uploads']:
+            # Filmy o znanej długości grają w całości (duration liczy się w AdvertisementMaterial.save)
             created.append(AdvertisementMaterial.objects.create(
                 stand=stand,
                 material_type=resource_type,
                 file=file_value,
+                original_name=meta['original_name'],
+                media_duration=meta['duration'],
                 status=form.cleaned_data['status'],
                 duration=form.cleaned_data['duration'],
                 expires_at=form.cleaned_data['expires_at'],
                 order=next_order,
             ))
             next_order += 1
+        for material in created:
+            activity.record(request.user, ActivityLog.ACTION_CREATE, material)
 
     count = len(created)
     messages.success(request, 'Dodano 1 materiał.' if count == 1 else f'Dodano materiały: {count}.')
@@ -168,10 +217,28 @@ def material_bulk_create(request):
     })
 
 
-class MaterialCreateView(EditorRequiredMixin, StoreAccessMixin, CreateView):
+class MaterialFormUserMixin:
+    """Lista „Stoisko” w formularzu zawiera tylko stoiska, którymi użytkownik zarządza."""
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['user'] = self.request.user
+        return kwargs
+
+
+class MaterialCreateView(MaterialFormUserMixin, EditorRequiredMixin, CreateView):
     model = AdvertisementMaterial
     form_class = AdvertisementMaterialForm
     template_name = 'advertisements/material_form.html'
+
+    def dispatch(self, request, *args, **kwargs):
+        stand_id = kwargs.get('stand_id')
+        if stand_id and request.user.is_authenticated:
+            stand = get_object_or_404(Stand.objects.select_related('department'), pk=stand_id)
+            if not can_manage_stand(request.user, stand):
+                messages.error(request, "Brak uprawnień do tego stoiska.")
+                return redirect('dashboard')
+        return super().dispatch(request, *args, **kwargs)
 
     def get_initial(self):
         initial = super().get_initial()
@@ -200,6 +267,7 @@ class MaterialCreateView(EditorRequiredMixin, StoreAccessMixin, CreateView):
             # Standardowy zapis przez CloudinaryField
             pass
         self.object.save()
+        activity.record(self.request.user, ActivityLog.ACTION_CREATE, self.object)
         messages.success(self.request, "Materiał dodany.")
         return redirect(self.get_success_url())
     
@@ -207,7 +275,7 @@ class MaterialCreateView(EditorRequiredMixin, StoreAccessMixin, CreateView):
         return reverse('stand-materials', kwargs={'pk': self.object.stand.pk})
 
 
-class MaterialUpdateView(EditorRequiredMixin, StoreAccessMixin, UpdateView):
+class MaterialUpdateView(MaterialFormUserMixin, ActivityUpdateMixin, EditorRequiredMixin, StoreAccessMixin, UpdateView):
     model = AdvertisementMaterial
     form_class = AdvertisementMaterialForm
     template_name = 'advertisements/material_form.html'
@@ -222,18 +290,14 @@ class MaterialUpdateView(EditorRequiredMixin, StoreAccessMixin, UpdateView):
         return response
 
 
-class MaterialDeleteView(EditorRequiredMixin, StoreAccessMixin, DeleteView):
+class MaterialDeleteView(ActivityDeleteMixin, EditorRequiredMixin, StoreAccessMixin, DeleteView):
     model = AdvertisementMaterial
     template_name = 'advertisements/material_confirm_delete.html'
     context_object_name = 'material'
+    success_message = "Materiał został usunięty."
 
     def get_success_url(self):
         return reverse('stand-materials', kwargs={'pk': self.object.stand.pk})
-
-    def delete(self, request, *args, **kwargs):
-        response = super().delete(request, *args, **kwargs)
-        messages.success(self.request, "Materiał został usunięty.")
-        return response
 
 
 class StoreListView(SuperadminRequiredMixin, ListView):
@@ -243,7 +307,7 @@ class StoreListView(SuperadminRequiredMixin, ListView):
     ordering = ['name']
 
 
-class StoreCreateView(SuperadminRequiredMixin, CreateView):
+class StoreCreateView(ActivityCreateMixin, SuperadminRequiredMixin, CreateView):
     model = Store
     fields = ['name', 'location']
     template_name = 'advertisements/store_form.html'
@@ -254,7 +318,7 @@ class StoreCreateView(SuperadminRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
-class StoreUpdateView(SuperadminRequiredMixin, UpdateView):
+class StoreUpdateView(ActivityUpdateMixin, SuperadminRequiredMixin, UpdateView):
     model = Store
     fields = ['name', 'location']
     template_name = 'advertisements/store_form.html'
@@ -267,13 +331,13 @@ class StoreUpdateView(SuperadminRequiredMixin, UpdateView):
         return super().form_valid(form)
 
 
-class StoreDetailView(StoreAdminRequiredMixin, DetailView):
+class StoreDetailView(StoreAdminRequiredMixin, StoreAccessMixin, DetailView):
     model = Store
     template_name = 'advertisements/store_detail.html'
     context_object_name = 'store'
 
 
-class StoreDeleteView(SuperadminRequiredMixin, DeleteView):
+class StoreDeleteView(ActivityDeleteMixin, SuperadminRequiredMixin, DeleteView):
     model = Store
     template_name = 'advertisements/store_confirm_delete.html'
     success_url = reverse_lazy('store-list')
@@ -284,14 +348,11 @@ class StoreDeleteView(SuperadminRequiredMixin, DeleteView):
         context['department_count'] = self.object.departments.count()
         return context
 
-    def delete(self, request, *args, **kwargs):
-        store = self.get_object()
-        result = super().delete(request, *args, **kwargs)
-        messages.success(self.request, f"Sklep '{store.name}' został usunięty.")
-        return result
+    def get_success_message(self, obj):
+        return f"Sklep '{obj.name}' został usunięty."
 
 
-class DepartmentCreateView(StoreAdminRequiredMixin, CreateView):
+class DepartmentCreateView(ActivityCreateMixin, StoreAdminRequiredMixin, CreateView):
     model = Department
     fields = ['name', 'store']
     template_name = 'advertisements/department_form.html'
@@ -316,7 +377,7 @@ class DepartmentCreateView(StoreAdminRequiredMixin, CreateView):
         return reverse('store-detail', kwargs={'pk': self.object.store.pk})
 
 
-class DepartmentUpdateView(StoreAdminRequiredMixin, StoreAccessMixin, UpdateView):
+class DepartmentUpdateView(ActivityUpdateMixin, StoreAdminRequiredMixin, StoreAccessMixin, UpdateView):
     model = Department
     fields = ['name']
     template_name = 'advertisements/department_form.html'
@@ -329,7 +390,7 @@ class DepartmentUpdateView(StoreAdminRequiredMixin, StoreAccessMixin, UpdateView
         return super().form_valid(form)
 
 
-class DepartmentDeleteView(StoreAdminRequiredMixin, StoreAccessMixin, DeleteView):
+class DepartmentDeleteView(ActivityDeleteMixin, StoreAdminRequiredMixin, StoreAccessMixin, DeleteView):
     model = Department
     template_name = 'advertisements/department_confirm_delete.html'
     context_object_name = 'department'
@@ -337,13 +398,11 @@ class DepartmentDeleteView(StoreAdminRequiredMixin, StoreAccessMixin, DeleteView
     def get_success_url(self):
         return reverse('store-detail', kwargs={'pk': self.object.store.pk})
 
-    def delete(self, request, *args, **kwargs):
-        department = self.get_object()
-        messages.success(self.request, f"Dział '{department.name}' został usunięty.")
-        return super().delete(request, *args, **kwargs)
+    def get_success_message(self, obj):
+        return f"Dział '{obj.name}' został usunięty."
 
 
-class StandCreateView(StoreAdminRequiredMixin, CreateView):
+class StandCreateView(ActivityCreateMixin, StoreAdminRequiredMixin, CreateView):
     model = Stand
     fields = ['name', 'department', 'display_time', 'transition_animation']
     template_name = 'advertisements/stand_form.html'
@@ -377,7 +436,7 @@ class StandCreateView(StoreAdminRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
-class StandUpdateView(EditorRequiredMixin, StoreAccessMixin, UpdateView):
+class StandUpdateView(ActivityUpdateMixin, EditorRequiredMixin, StoreAccessMixin, UpdateView):
     model = Stand
     fields = ['name', 'display_time', 'transition_animation']
     template_name = 'advertisements/stand_form.html'
@@ -390,7 +449,7 @@ class StandUpdateView(EditorRequiredMixin, StoreAccessMixin, UpdateView):
         return super().form_valid(form)
 
 
-class StandDeleteView(StoreAdminRequiredMixin, StoreAccessMixin, DeleteView):
+class StandDeleteView(ActivityDeleteMixin, StoreAdminRequiredMixin, StoreAccessMixin, DeleteView):
     model = Stand
     template_name = 'advertisements/stand_confirm_delete.html'
     context_object_name = 'stand'
@@ -398,13 +457,11 @@ class StandDeleteView(StoreAdminRequiredMixin, StoreAccessMixin, DeleteView):
     def get_success_url(self):
         return reverse('store-detail', kwargs={'pk': self.object.department.store.pk})
 
-    def delete(self, request, *args, **kwargs):
-        stand = self.get_object()
-        messages.success(self.request, f"Stoisko '{stand.name}' zostało usunięte.")
-        return super().delete(request, *args, **kwargs)
+    def get_success_message(self, obj):
+        return f"Stoisko '{obj.name}' zostało usunięte."
 
 
-class StandAnimationUpdateView(EditorRequiredMixin, StoreAccessMixin, UpdateView):
+class StandAnimationUpdateView(ActivityUpdateMixin, EditorRequiredMixin, StoreAccessMixin, UpdateView):
     model = Stand
     form_class = StandAnimationForm
     template_name = 'advertisements/stand_animation_form.html'
@@ -414,6 +471,7 @@ class StandAnimationUpdateView(EditorRequiredMixin, StoreAccessMixin, UpdateView
 
     def form_valid(self, form):
         self.object = form.save()
+        self.log_update()
         if self._is_ajax():
             return JsonResponse({
                 'status': 'success',
@@ -433,202 +491,291 @@ class StandAnimationUpdateView(EditorRequiredMixin, StoreAccessMixin, UpdateView
         return reverse('stand-materials', kwargs={'pk': self.object.pk})
 
 
-class ScheduleCalendarView(LoginRequiredMixin, TemplateView):
+# --------------------------------------------------------------------------
+# Harmonogramy emisji
+# --------------------------------------------------------------------------
+
+class StandScheduleAccessMixin(LoginRequiredMixin):
+    """Ustala self.stand (z URL albo z harmonogramu) i sprawdza dostęp do stoiska."""
+
+    def get_stand(self):
+        if 'stand_id' in self.kwargs:
+            return get_object_or_404(Stand.objects.select_related('department__store'), pk=self.kwargs['stand_id'])
+        return self.get_object().stand
+
+    def dispatch(self, request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return self.handle_no_permission()
+        self.stand = self.get_stand()
+        if not _can_manage_stand(request.user, self.stand):
+            messages.error(request, "Nie masz dostępu do harmonogramów tego stoiska.")
+            return redirect('dashboard')
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context['stand'] = self.stand
+        return context
+
+
+class ScheduleCalendarView(StandScheduleAccessMixin, TemplateView):
     template_name = 'advertisements/schedule_calendar.html'
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        stand_id = self.kwargs.get('stand_id')
-        stand = get_object_or_404(Stand, id=stand_id)
-        context['stand'] = stand
-        context['materials'] = stand.materials.all()
+        now = timezone.localtime()
+        schedules = scheduling.load_schedules(self.stand, enabled_only=False)
+        for schedule in schedules:
+            schedule.status_code, schedule.status_label = scheduling.schedule_status(schedule, now)
+        status_order = {'live': 0, 'upcoming': 1, 'idle': 2, 'empty': 3, 'disabled': 4, 'ended': 5}
+        schedules.sort(key=lambda s: (status_order.get(s.status_code, 9), -s.priority, s.name.lower()))
+        context['schedules'] = schedules
+        context['has_materials'] = self.stand.materials.exists()
+        context['now'] = now
         return context
 
 
-class ScheduleCreateView(EditorRequiredMixin, StoreAccessMixin, CreateView):
-    model = EmissionSchedule
-    form_class = EmissionScheduleForm
+class ScheduleFormMixin(StandScheduleAccessMixin):
+    activity_action = ActivityLog.ACTION_CREATE
+
+    model = Schedule
+    form_class = ScheduleForm
     template_name = 'advertisements/schedule_form.html'
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['stand'] = self.stand
+        return kwargs
+
+    def get_slot_formset(self):
+        instance = self.object if self.object else Schedule(stand=self.stand)
+        if self.request.method == 'POST':
+            return ScheduleSlotFormSet(self.request.POST, instance=instance, prefix='slots')
+        return ScheduleSlotFormSet(instance=instance, prefix='slots', initial=self.get_slot_initial())
+
+    def get_slot_initial(self):
+        return [{'weekdays': list(range(7)), 'start_time': '08:00', 'end_time': '20:00'}]
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        stand_id = self.kwargs.get('stand_id')
-        if stand_id:
-            context['materials'] = get_object_or_404(Stand, pk=stand_id).materials.all()
-
-        selected_material_ids = self.request.GET.getlist('material_ids')
-        context['selected_material_ids'] = selected_material_ids
+        context.setdefault('slot_formset', self.get_slot_formset())
+        form = context['form']
+        # Materiały w kolejności: najpierw wybrane (w kolejności harmonogramu), potem pozostałe
+        materials = list(form.fields['materials'].queryset)
+        if form.is_bound:
+            selected = [int(v) for v in form.data.getlist('materials') if str(v).isdigit()]
+        else:
+            selected = [int(v) for v in (form.initial.get('materials') or form.fields['materials'].initial or [])]
+        by_id = {m.pk: m for m in materials}
+        context['material_choices'] = (
+            [(by_id[pk], True) for pk in selected if pk in by_id]
+            + [(m, False) for m in materials if m.pk not in selected]
+        )
         return context
 
     def form_valid(self, form):
-        self.object = form.save()
-        material_ids = self.request.POST.getlist('materials')
-        if material_ids:
-            materials = AdvertisementMaterial.objects.filter(pk__in=material_ids)
-            self.object.materials.set(materials)
+        slot_formset = self.get_slot_formset()
+        if not slot_formset.is_valid():
+            return self.render_to_response(self.get_context_data(form=form, slot_formset=slot_formset))
+        before = getattr(self, '_activity_before', {})
+        with transaction.atomic():
+            self.object = form.save()
+            slot_formset.instance = self.object
+            slot_formset.save()
+        if self.activity_action == ActivityLog.ACTION_UPDATE:
+            fresh = Schedule.objects.get(pk=self.object.pk)
+            activity.record(self.request.user, ActivityLog.ACTION_UPDATE, self.object,
+                            changes=activity.diff(before, activity.snapshot(fresh)))
+        else:
+            activity.record(self.request.user, ActivityLog.ACTION_CREATE, self.object)
+        messages.success(self.request, self.success_message)
+        return redirect(self.get_success_url())
+
+    def form_invalid(self, form):
+        # Pokaż też błędy przedziałów, żeby użytkownik poprawił wszystko za jednym razem
+        slot_formset = self.get_slot_formset()
+        slot_formset.is_valid()
+        return self.render_to_response(self.get_context_data(form=form, slot_formset=slot_formset))
+
+    def get_success_url(self):
+        return reverse('schedule-calendar', kwargs={'stand_id': self.stand.pk})
+
+
+class ScheduleCreateView(ScheduleFormMixin, CreateView):
+    success_message = "Harmonogram został dodany."
+
+    def get_initial(self):
+        initial = super().get_initial()
+        initial['valid_from'] = timezone.localdate()
+        preselected = self.request.GET.getlist('material_ids')
+        if preselected:
+            initial['materials'] = [int(v) for v in preselected if v.isdigit()]
+        return initial
+
+
+class ScheduleUpdateView(ScheduleFormMixin, UpdateView):
+    success_message = "Zmiany w harmonogramie zostały zapisane."
+    activity_action = ActivityLog.ACTION_UPDATE
+
+    def get_object(self, queryset=None):
+        obj = super().get_object(queryset)
+        if not hasattr(self, '_activity_before'):
+            self._activity_before = activity.snapshot(obj)
+        return obj
+
+    def get_queryset(self):
+        return Schedule.objects.select_related('stand__department__store')
+
+
+class ScheduleDeleteView(StandScheduleAccessMixin, DeleteView):
+    model = Schedule
+    template_name = 'advertisements/schedule_confirm_delete.html'
+
+    def get_queryset(self):
+        return Schedule.objects.select_related('stand__department__store').prefetch_related('slots', 'material_links__material')
+
+    def form_valid(self, form):
+        activity.record(self.request.user, ActivityLog.ACTION_DELETE, self.object)
+        messages.success(self.request, f"Harmonogram „{self.object.name}” został usunięty.")
         return super().form_valid(form)
 
     def get_success_url(self):
-        stand_id = self.kwargs.get('stand_id')
-        return reverse('schedule-calendar', kwargs={'stand_id': stand_id})
+        return reverse('schedule-calendar', kwargs={'stand_id': self.stand.pk})
 
 
-class ScheduleUpdateView(EditorRequiredMixin, StoreAccessMixin, UpdateView):
-    model = EmissionSchedule
-    form_class = EmissionScheduleForm
-    template_name = 'advertisements/schedule_form.html'
+# --------------------------------------------------------------------------
+# Historia zmian
+# --------------------------------------------------------------------------
+
+class ActivityLogView(LoginRequiredMixin, ListView):
+    template_name = 'advertisements/activity_log.html'
+    context_object_name = 'entries'
+    paginate_by = 40
+
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated and request.user.is_player():
+            return redirect('dashboard')
+        return super().dispatch(request, *args, **kwargs)
+
+    def base_queryset(self):
+        return activity.visible_to(self.request.user)
+
+    def get_queryset(self):
+        qs = self.base_queryset().select_related('user')
+        params = self.request.GET
+        if params.get('stand', '').isdigit():
+            qs = qs.filter(stand_id=int(params['stand']))
+        if params.get('type') in dict(ActivityLog.OBJECT_CHOICES):
+            qs = qs.filter(object_type=params['type'])
+        if params.get('user', '').isdigit():
+            qs = qs.filter(user_id=int(params['user']))
+        return qs
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        if self.object:
-            first_material = self.object.materials.first()
-            if first_material:
-                context['materials'] = first_material.stand.materials.all()
-            else:
-                context['materials'] = AdvertisementMaterial.objects.none()
-
-        # Pobierz ID materiałów przypisanych do tego harmonogramu, aby zaznaczyć je w formularzu
-        context['selected_material_ids'] = [str(m.id) for m in self.object.materials.all()]
+        visible = self.base_queryset()
+        stand_ids = visible.exclude(stand=None).values_list('stand_id', flat=True).distinct()
+        user_ids = visible.exclude(user=None).values_list('user_id', flat=True).distinct()
+        from accounts.models import User
+        context['filter_stands'] = Stand.objects.filter(id__in=stand_ids).select_related('department__store').order_by('name')
+        context['filter_users'] = User.objects.filter(id__in=user_ids).order_by('username')
+        context['filter_types'] = ActivityLog.OBJECT_CHOICES
+        context['current'] = {k: self.request.GET.get(k, '') for k in ('stand', 'type', 'user')}
+        context['has_filters'] = any(context['current'].values())
+        query = self.request.GET.copy()
+        query.pop('page', None)
+        context['query_string'] = query.urlencode()
+        if context['current']['stand'].isdigit():
+            context['filtered_stand'] = context['filter_stands'].filter(pk=int(context['current']['stand'])).first()
         return context
 
-    def get_success_url(self):
-        # Pobierz stand_id przed zapisaniem zmian, aby poprawnie przekierować
-        stand_id = self.object.materials.first().stand.id if self.object.materials.first() else None
-        if stand_id:
-            return reverse('schedule-calendar', kwargs={'stand_id': stand_id})
-        # W przypadku braku materiałów, przekieruj do listy sklepów
-        return reverse('store-list')
+
+def _material_preview(material):
+    return {
+        'id': material.id,
+        'type': material.material_type,
+        'type_display': material.get_material_type_display(),
+        'url': material.thumbnail_url or None,
+        'label': material.label,
+        'duration': material.duration,
+    }
 
 
-class ScheduleDeleteView(EditorRequiredMixin, StoreAccessMixin, DeleteView):
-    model = EmissionSchedule
-    template_name = 'advertisements/schedule_confirm_delete.html'
-
-    def get_success_url(self):
-        # Pobierz stand_id przed usunięciem harmonogramu, ponieważ obiekt zostanie zniszczony
-        stand = self.object.materials.first().stand if self.object.materials.first() else None
-        if stand:
-            return reverse('schedule-calendar', kwargs={'stand_id': stand.id})
-        return reverse_lazy('store-list')
+def _parse_day(value, default):
+    try:
+        return datetime.strptime(value, '%Y-%m-%d').date()
+    except (TypeError, ValueError):
+        return default
 
 
-def get_random_color():
-    """Zwraca losowy kolor z palety dopasowanej do motywu (czytelny z białym tekstem)."""
-    palette = [
-        "#3d6488",  # stalowy błękit (akcent)
-        "#4a7fa3",  # przygaszony błękit
-        "#3f7f6b",  # morska zieleń
-        "#5f7f5a",  # oliwka
-        "#66638f",  # łupkowy fiolet
-        "#8a6a8f",  # śliwka
-        "#a0606a",  # przygaszony róż
-        "#a87a32",  # ochra
-        "#5b6672",  # grafit
-    ]
-    return random.choice(palette)
+@login_required
+def schedule_occurrences(request, stand_id):
+    """Wystąpienia harmonogramów w zakresie dat — dla kalendarza."""
+    stand = get_object_or_404(Stand.objects.select_related('department__store'), pk=stand_id)
+    if not _can_manage_stand(request.user, stand):
+        return JsonResponse({'error': 'Brak uprawnień'}, status=403)
+
+    today = timezone.localdate()
+    first = _parse_day(request.GET.get('start'), today)
+    last = _parse_day(request.GET.get('end'), first + timedelta(days=6))
+    if last < first or (last - first).days > 62:
+        return JsonResponse({'error': 'Nieprawidłowy zakres dat (maks. 62 dni).'}, status=400)
+
+    schedules = scheduling.load_schedules(stand)
+    occs = scheduling.occurrences(schedules, first, last)
+
+    def iso(dt):
+        return timezone.localtime(dt).isoformat()
+
+    return JsonResponse({
+        'schedules': {
+            s.id: {
+                'id': s.id,
+                'name': s.name,
+                'color': s.color,
+                'mode': s.mode,
+                'mode_display': s.get_mode_display(),
+                'priority': s.priority,
+                'materials': len(s.material_links.all()),
+            } for s in schedules
+        },
+        'occurrences': [{'schedule_id': o.schedule.id, 'start': iso(o.start), 'end': iso(o.end)} for o in occs],
+        'conflicts': [{**c, 'start': iso(c['start']), 'end': iso(c['end'])} for c in scheduling.find_conflicts(occs)],
+    })
 
 
-def get_schedule_events(request, stand_id):
-    start_date = request.GET.get('start')
-    end_date = request.GET.get('end')
+@login_required
+def playlist_preview(request, stand_id):
+    """Co będzie grało na stoisku w podanym momencie (domyślnie teraz)."""
+    stand = get_object_or_404(Stand.objects.select_related('department__store'), pk=stand_id)
+    if not _can_manage_stand(request.user, stand):
+        return JsonResponse({'error': 'Brak uprawnień'}, status=403)
 
-    if start_date and end_date:
-        start = datetime.fromisoformat(start_date.replace('Z', '+00:00'))
-        end = datetime.fromisoformat(end_date.replace('Z', '+00:00'))
-    else:
-        today = datetime.today()
-        start = datetime(today.year, today.month, 1)
-        end = start + timedelta(days=42)
+    at = None
+    if request.GET.get('at'):
+        try:
+            at = timezone.make_aware(datetime.fromisoformat(request.GET['at']))
+        except ValueError:
+            return JsonResponse({'error': 'Nieprawidłowa data.'}, status=400)
 
-    schedules = EmissionSchedule.objects.filter(materials__stand_id=stand_id).distinct()
+    playlist = scheduling.resolve_playlist(stand, at)
+    return JsonResponse({
+        'mode': playlist.mode,
+        'schedules': [{'id': s.id, 'name': s.name, 'color': s.color} for s in playlist.schedules],
+        'materials': [_material_preview(m) for m in playlist.materials],
+        'next_change_at': timezone.localtime(playlist.next_change_at).isoformat() if playlist.next_change_at else None,
+    })
 
-    events = []
-    for schedule in schedules:
-        # Pomijaj harmonogramy bez wymaganych dat/godzin
-        if not schedule.start_date or not schedule.start_time:
-            continue
 
-        # Ustal wartości końcowe, jeśli brak to użyj startowych
-        end_date_val = schedule.end_date or schedule.start_date
-        end_time_val = schedule.end_time or schedule.start_time
+def _schedule_validity(schedule):
+    start = schedule.valid_from.strftime("%d.%m.%Y") if schedule.valid_from else "od zawsze"
+    end = schedule.valid_to.strftime("%d.%m.%Y") if schedule.valid_to else "bezterminowo"
+    return f"{start} – {end}"
 
-        materials_data = []
-        for material in schedule.materials.all():
-            materials_data.append({
-                'id': material.id,
-                'type': material.get_material_type_display(),
-            })
 
-        event_start_time = schedule.start_time.isoformat() if schedule.start_time else "00:00:00"
-        event_end_time = end_time_val.isoformat() if end_time_val else "23:59:59"
+def _schedule_slots_text(schedule):
+    return "; ".join(f"{slot.weekdays_display} {slot.time_display}" for slot in schedule.slots.all()) or "—"
 
-        event_title = f"{schedule.name} ({', '.join([mat['type'] for mat in materials_data])})"
-
-        random_color = get_random_color()
-
-        base_event = {
-            'id': schedule.id,
-            'title': event_title,
-            'backgroundColor': random_color,
-            'borderColor': random_color,
-            'textColor': '#ffffff',
-            'extendedProps': {
-                'materials': materials_data,
-                'repeat_type': schedule.repeat_type,
-                'priority': schedule.priority,
-                'stand_id': stand_id,
-            }
-        }
-
-        if schedule.repeat_type == 'none':
-            base_event.update({
-                'start': f"{schedule.start_date.isoformat()}T{event_start_time}",
-                'end': f"{end_date_val.isoformat()}T{event_end_time}",
-            })
-            events.append(base_event)
-
-        elif schedule.repeat_type == 'daily':
-            base_event.update({
-                'daysOfWeek': [0, 1, 2, 3, 4, 5, 6],
-                'startTime': event_start_time,
-                'endTime': event_end_time,
-                'startRecur': schedule.start_date.isoformat(),
-                'endRecur': end_date_val.isoformat() if end_date_val else None
-            })
-            events.append(base_event)
-
-        elif schedule.repeat_type == 'weekly' and schedule.repeat_days:
-            base_event.update({
-                'daysOfWeek': [int(day) for day in schedule.repeat_days],
-                'startTime': event_start_time,
-                'endTime': event_end_time,
-                'startRecur': schedule.start_date.isoformat(),
-                'endRecur': end_date_val.isoformat() if end_date_val else None
-            })
-            events.append(base_event)
-
-        elif schedule.repeat_type == 'monthly':
-            current_date = schedule.start_date
-            end_limit = end_date_val or end.date()
-            while current_date <= end_limit:
-                if current_date.day == schedule.start_date.day:
-                    monthly_event = base_event.copy()
-                    monthly_event['start'] = f"{current_date.isoformat()}T{event_start_time}"
-                    monthly_event['end'] = f"{current_date.isoformat()}T{event_end_time}"
-                    events.append(monthly_event)
-
-                # Obliczenie następnego miesiąca
-                next_month = current_date.month + 1
-                year = current_date.year + (next_month > 12)
-                month = (next_month - 1) % 12 + 1
-
-                try:
-                    current_date = current_date.replace(year=year, month=month)
-                except ValueError:
-                    last_day_of_month = (current_date.replace(day=1) + timedelta(days=32)).replace(day=1) - timedelta(days=1)
-                    current_date = last_day_of_month.replace(year=year, month=month)
-
-    return JsonResponse(events, safe=False)
 
 @login_required
 def generate_materials_report(request):
@@ -654,11 +801,10 @@ def generate_materials_report(request):
             # Buduj zapytanie
             materials_query = AdvertisementMaterial.objects.all()
 
-            # Ogranicz dostęp w zależności od roli użytkownika
-            if request.user.is_store_admin() and request.user.managed_store:
-                materials_query = materials_query.filter(stand__department__store=request.user.managed_store)
-            elif request.user.is_editor() and request.user.managed_stand:
-                materials_query = materials_query.filter(stand=request.user.managed_stand)
+            # Ogranicz dostęp w zależności od roli użytkownika. Konto bez przypisanego sklepu/stoiska
+            # (albo odtwarzacz) nie widzi niczego — wcześniej dostawało materiały wszystkich sklepów.
+            if not request.user.is_superadmin():
+                materials_query = materials_query.filter(stand__in=manageable_stands(request.user))
 
             # Zastosuj filtry
             if store:
@@ -781,20 +927,17 @@ def generate_pdf_report(materials, include_schedules=False, include_analytics=Fa
         elements.append(Spacer(1, 10))
 
         schedule_data = [
-            ['ID Materiału', 'Nazwa harmonogramu', 'Data rozpoczęcia', 'Data zakończenia', 'Czas emisji', 'Powtarzanie',
-             'Priorytet']]
+            ['ID Materiału', 'Nazwa harmonogramu', 'Obowiązuje', 'Przedziały czasu', 'Tryb', 'Priorytet']]
 
         for material in materials:
             schedules = material.schedules.all()
             for schedule in schedules:
-                end_date = schedule.end_date.strftime("%d.%m.%Y") if schedule.end_date else "Bezterminowo"
                 row = [
                     material.id,
                     schedule.name,
-                    schedule.start_date.strftime("%d.%m.%Y"),
-                    end_date,
-                    f"{schedule.start_time.strftime('%H:%M')} - {schedule.end_time.strftime('%H:%M')}",
-                    schedule.get_repeat_type_display(),
+                    _schedule_validity(schedule),
+                    _schedule_slots_text(schedule),
+                    schedule.get_mode_display(),
                     schedule.priority
                 ]
                 schedule_data.append(row)
@@ -887,8 +1030,8 @@ def generate_excel_report(materials, include_schedules=False, include_analytics=
         schedules_sheet = workbook.add_worksheet('Harmonogramy')
 
         # Nagłówki harmonogramów
-        schedule_headers = ['ID Materiału', 'Nazwa harmonogramu', 'Data rozpoczęcia', 'Data zakończenia',
-                            'Czas rozpoczęcia', 'Czas zakończenia', 'Powtarzanie', 'Priorytet', 'Status']
+        schedule_headers = ['ID Materiału', 'Nazwa harmonogramu', 'Obowiązuje', 'Przedziały czasu',
+                            'Tryb', 'Priorytet', 'Status']
         for col, header in enumerate(schedule_headers):
             schedules_sheet.write(0, col, header, header_format)
 
@@ -899,16 +1042,11 @@ def generate_excel_report(materials, include_schedules=False, include_analytics=
             for schedule in schedules:
                 schedules_sheet.write(row, 0, material.id, cell_format)
                 schedules_sheet.write(row, 1, schedule.name, cell_format)
-                schedules_sheet.write(row, 2, schedule.start_date.strftime("%d.%m.%Y"), cell_format)
-                if schedule.end_date:
-                    schedules_sheet.write(row, 3, schedule.end_date.strftime("%d.%m.%Y"), cell_format)
-                else:
-                    schedules_sheet.write(row, 3, "Bezterminowo", cell_format)
-                schedules_sheet.write(row, 4, schedule.start_time.strftime("%H:%M"), cell_format)
-                schedules_sheet.write(row, 5, schedule.end_time.strftime("%H:%M"), cell_format)
-                schedules_sheet.write(row, 6, schedule.get_repeat_type_display(), cell_format)
-                schedules_sheet.write(row, 7, schedule.priority, cell_format)
-                schedules_sheet.write(row, 8, "Aktywny" if schedule.is_active else "Nieaktywny", cell_format)
+                schedules_sheet.write(row, 2, _schedule_validity(schedule), cell_format)
+                schedules_sheet.write(row, 3, _schedule_slots_text(schedule), cell_format)
+                schedules_sheet.write(row, 4, schedule.get_mode_display(), cell_format)
+                schedules_sheet.write(row, 5, schedule.priority, cell_format)
+                schedules_sheet.write(row, 6, "Włączony" if schedule.is_enabled else "Wyłączony", cell_format)
                 row += 1
 
         # Auto szerokość kolumn

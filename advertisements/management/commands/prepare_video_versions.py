@@ -3,23 +3,19 @@ import logging
 import cloudinary.uploader
 from django.core.management.base import BaseCommand
 
-from advertisements.models import (
-    AdvertisementMaterial,
-    VIDEO_DELIVERY_FORMAT,
-    VIDEO_DELIVERY_TRANSFORMATION,
-)
+from advertisements.models import AdvertisementMaterial, EAGER_VIDEO_VERSIONS
 
 logger = logging.getLogger(__name__)
 
 
 class Command(BaseCommand):
     help = (
-        'Zleca w Cloudinary (w tle) wygenerowanie wersji mp4 istniejących filmów w formacie, '
-        'którego używa odtwarzacz. Uruchom raz po wdrożeniu bezpośredniej wysyłki plików.'
+        'Zleca w Cloudinary (w tle) wygenerowanie wersji istniejących filmów, których używają '
+        'odtwarzacze (mp4 dla przeglądarki, HEVC 4K dla Raspberry Pi). Uruchom raz po wdrożeniu bezpośredniej wysyłki plików.'
     )
 
     def handle(self, *args, **options):
-        eager = [{**VIDEO_DELIVERY_TRANSFORMATION, 'format': VIDEO_DELIVERY_FORMAT}]
+        eager = EAGER_VIDEO_VERSIONS  # mp4 dla przeglądarki + HEVC 4K dla Raspberry Pi
         videos = AdvertisementMaterial.objects.filter(material_type='video').exclude(file='')
         total = videos.count()
         self.stdout.write(f'Filmów do przygotowania: {total}')

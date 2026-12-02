@@ -34,7 +34,9 @@ environ.Env.read_env(os.path.join(BASE_DIR, '.env'))
 SECRET_KEY = env('SECRET_KEY')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+# Domyślnie wyłączone — na produkcji (Railway) strona błędu z kodem i konfiguracją nie może być
+# widoczna dla odwiedzających. Lokalnie włączasz przez DEBUG=True w pliku .env.
+DEBUG = env.bool('DEBUG', default=False)
 
 ALLOWED_HOSTS = env.list('ALLOWED_HOSTS')
 
@@ -95,15 +97,24 @@ WSGI_APPLICATION = 'zarzadzanie_reklamami.wsgi.application'
 
 DATABASES = {
     'default': env.db(),
-    'OPTIONS': {
-        'charset': 'utf8mb4',
-        'init_command': "SET sql_mode='STRICT_TRANS_TABLES'; SET NAMES 'utf8mb4' COLLATE 'utf8mb4_general_ci';"
-    }
 }
+# Opcje MySQL muszą siedzieć wewnątrz 'default' (wcześniej były poziom wyżej i nie działały).
+if DATABASES['default']['ENGINE'] == 'django.db.backends.mysql':
+    DATABASES['default'].setdefault('OPTIONS', {}).update({
+        'charset': 'utf8mb4',
+        'init_command': "SET sql_mode='STRICT_TRANS_TABLES'",
+    })
 
-CSRF_TRUSTED_ORIGINS = [
-    'https://zarzadzaniereklamami-production-e866.up.railway.app'
-]
+# Adresy (z https://), z których przychodzą formularze — np. https://twojadomena.pl
+CSRF_TRUSTED_ORIGINS = env.list('CSRF_TRUSTED_ORIGINS', default=[
+    'https://zarzadzaniereklamami-production-e866.up.railway.app',
+])
+
+# Za serwerem pośredniczącym (hosting/Nginx) Django musi wiedzieć, że połączenie było po HTTPS.
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+# Ciasteczka sesji i CSRF tylko po HTTPS — na produkcji (DEBUG=False) domyślnie włączone.
+SESSION_COOKIE_SECURE = env.bool('SECURE_COOKIES', default=not DEBUG)
+CSRF_COOKIE_SECURE = env.bool('SECURE_COOKIES', default=not DEBUG)
 
 # Password validation
 # https://docs.djangoproject.com/en/5.2/ref/settings/#auth-password-validators
@@ -163,6 +174,9 @@ DEFAULT_FILE_STORAGE = 'cloudinary_storage.storage.MediaCloudinaryStorage'
 STATIC_URL = 'static/'
 STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
 STATICFILES_DIRS = [os.path.join(BASE_DIR, 'static')]
+# WhiteNoise serwuje pliki statyczne prosto z katalogów aplikacji — także przy DEBUG=False
+# i bez uruchamiania collectstatic przy wdrożeniu (domyślnie działało to tylko przy DEBUG=True).
+WHITENOISE_USE_FINDERS = True
 
 # Media files (User uploads)
 MEDIA_URL = '/media/'
@@ -196,7 +210,8 @@ LOGGING = {
     },
     'root': {
         'handlers': ['console', 'file'],
-        'level': 'DEBUG',
+        # DEBUG zapisywał każde zapytanie SQL do django.log (plik rósł bez limitu)
+        'level': env('LOG_LEVEL', default='INFO'),
     },
 }
 
@@ -209,23 +224,3 @@ EMAIL_USE_TLS = env.bool('EMAIL_USE_TLS', default=False)
 EMAIL_HOST_USER = env('EMAIL_HOST_USER')
 EMAIL_HOST_PASSWORD = env('EMAIL_HOST_PASSWORD')
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', default=EMAIL_HOST_USER)
-
-
-# # NA PRODUKCJI USUNAC I UZYC CRON!!!!!
-# try:
-#     from apscheduler.schedulers.background import BackgroundScheduler
-#     import subprocess
-#     import sys
-    
-#     scheduler = BackgroundScheduler()
-    
-#     def update_schedules_task():
-#         python_executable = sys.executable
-#         subprocess.call([python_executable, 'manage.py', 'update_schedules'])
-    
-#     # Uruchamiaj co minutę
-#     scheduler.add_job(update_schedules_task, 'interval', minutes=1)
-#     scheduler.start()
-# except ImportError:
-#     # APScheduler nie jest zainstalowany, pomijamy
-#     pass

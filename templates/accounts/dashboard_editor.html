@@ -92,14 +92,10 @@
                                     <div class="col-md-4">
                                         <div class="card material-card position-relative">
                                             <div class="material-preview">
-                                                {% if material.material_type == 'image' %}
-                                                    <img src="{{ material.file_url }}" alt="Materiał #{{ material.id }}">
-                                                {% else %}
-                                                    <video src="{{ material.file_url }}" controls></video>
-                                                {% endif %}
+                                                {% include 'advertisements/_material_thumb.html' %}
                                             </div>
                                             <div class="card-body">
-                                                <h6>{{ material.get_material_type_display }}</h6>
+                                                <h6 class="text-truncate" title="{{ material.label }}">{{ material.label }}</h6>
                                                 <p class="mb-1">Czas wyświetlania: {{ material.duration }} s</p>
                                                 <p class="mb-0">
                                                     <small class="text-muted">Kolejność: {{ forloop.counter }}</small>

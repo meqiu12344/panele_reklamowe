@@ -13,38 +13,38 @@
                 <div class="card-body">
                     <div class="alert alert-warning">
                         <i class="fas fa-exclamation-triangle me-2"></i>
-                        <strong>Uwaga!</strong> Czy na pewno chcesz usunąć harmonogram "{{ object.name }}"?
-                        Ta operacja jest nieodwracalna.
-                    </div>
-                    
-                    <div class="card mb-4">
-                        <div class="card-body">
-                            <h5>Szczegóły harmonogramu</h5>
-                            <p class="kv"><strong>Nazwa</strong> {{ object.name }}</p>
-                            <p class="kv"><strong>Materiały</strong></p>
-                            <ul>
-                            {% for material in object.materials.all %}
-                                <li>{{ material.get_material_type_display }} #{{ material.id }}</li>
-                            {% empty %}
-                                <li>Brak przypisanych materiałów.</li>
-                            {% endfor %}
-                            </ul>
-                            <p class="kv"><strong>Data rozpoczęcia</strong> {{ object.start_date }}</p>
-                            <p class="kv"><strong>Czas emisji</strong> {{ object.start_time|time:'H:i' }}–{{ object.end_time|time:'H:i' }}</p>
-                            <p class="kv"><strong>Typ powtarzania</strong>
-                                {% if object.repeat_type == 'none' %}Bez powtarzania
-                                {% elif object.repeat_type == 'daily' %}Codziennie
-                                {% elif object.repeat_type == 'weekly' %}Co tydzień
-                                {% elif object.repeat_type == 'monthly' %}Co miesiąc
-                                {% else %}{{ object.repeat_type }}{% endif %}
-                            </p>
-                        </div>
+                        Czy na pewno chcesz usunąć harmonogram „{{ object.name }}”? Tej operacji nie można cofnąć.
+                        Materiały nie zostaną usunięte — po usunięciu harmonogramu wrócą do zwykłej playlisty,
+                        chyba że należą też do innego harmonogramu.
                     </div>
 
-                    <form method="post">
+                    <h5>Szczegóły</h5>
+                    <p class="kv"><strong>Nazwa</strong> {{ object.name }}</p>
+                    <p class="kv"><strong>Tryb</strong> {{ object.get_mode_display }} · priorytet {{ object.priority }}</p>
+                    <p class="kv"><strong>Kiedy</strong></p>
+                    <ul>
+                        {% for slot in object.slots.all %}
+                            <li>{{ slot.weekdays_display }} · {{ slot.time_display }}</li>
+                        {% empty %}
+                            <li>Brak przedziałów czasu.</li>
+                        {% endfor %}
+                    </ul>
+                    <p class="kv"><strong>Obowiązuje</strong>
+                        {% if object.valid_from %}od {{ object.valid_from|date:"d.m.Y" }} {% endif %}{% if object.valid_to %}do {{ object.valid_to|date:"d.m.Y" }}{% else %}bezterminowo{% endif %}
+                    </p>
+                    <p class="kv"><strong>Materiały</strong></p>
+                    <ul>
+                        {% for link in object.material_links.all %}
+                            <li>{{ link.material.get_material_type_display }} #{{ link.material.id }}</li>
+                        {% empty %}
+                            <li>Brak przypisanych materiałów.</li>
+                        {% endfor %}
+                    </ul>
+
+                    <form method="post" class="mt-4">
                         {% csrf_token %}
                         <div class="d-flex justify-content-between">
-                            <a href="{% url 'schedule-calendar' stand_id=object.materials.first.stand.id %}" class="btn btn-outline-secondary">
+                            <a href="{% url 'schedule-calendar' stand_id=stand.id %}" class="btn btn-outline-secondary">
                                 <i class="fas fa-arrow-left me-1"></i> Anuluj
                             </a>
                             <button type="submit" class="btn btn-danger">

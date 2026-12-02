@@ -1,6 +1,6 @@
 from django import forms
 from cloudinary.utils import verify_api_response_signature
-from .models import Store, Department, Stand, AdvertisementMaterial, EmissionSchedule
+from .models import Store, Department, Stand, AdvertisementMaterial, Schedule, ScheduleSlot, WEEKDAY_SHORT
 import datetime
 import json
 
@@ -15,10 +15,31 @@ class DirectUploadError(ValueError):
     """Błąd weryfikacji pliku wysłanego bezpośrednio do Cloudinary (komunikat dla użytkownika)."""
 
 
+MAX_MEDIA_DURATION = 24 * 60 * 60  # sekundy; dłuższe wartości uznajemy za błędne
+
+
+def _upload_meta(data, resource_type):
+    """
+    Dodatkowe informacje z odpowiedzi Cloudinary: długość filmu i nazwa pliku.
+    Nie są objęte podpisem, ale to tylko wartości opisowe (użytkownik i tak może je zmienić),
+    więc przyjmujemy je po sprawdzeniu zakresu.
+    """
+    duration = None
+    if resource_type == 'video':
+        try:
+            duration = float(data.get('duration'))
+        except (TypeError, ValueError):
+            duration = None
+        if duration is not None and not (0 < duration <= MAX_MEDIA_DURATION):
+            duration = None
+    name = str(data.get('name') or data.get('original_filename') or '').strip()[:255]
+    return {'duration': duration, 'original_name': name}
+
+
 def verify_direct_upload(data):
     """
     Weryfikuje podpisany wynik wysyłki z przeglądarki do Cloudinary.
-    Zwraca (wartość pola CloudinaryField, resource_type) lub rzuca DirectUploadError.
+    Zwraca (wartość pola CloudinaryField, resource_type, meta) lub rzuca DirectUploadError.
     Podpis Cloudinary gwarantuje, że plik faktycznie został wysłany na nasze konto.
     """
     try:
@@ -36,7 +57,8 @@ def verify_direct_upload(data):
         raise DirectUploadError('Nieobsługiwany format pliku.')
 
     # Format zapisu taki sam jak w CloudinaryField: <typ>/upload/v<wersja>/<public_id>.<format>
-    return f"{resource_type}/upload/v{version}/{public_id}.{file_format}", resource_type
+    return (f"{resource_type}/upload/v{version}/{public_id}.{file_format}", resource_type,
+            _upload_meta(data, resource_type))
 
 
 class AdvertisementMaterialForm(forms.ModelForm):
@@ -67,8 +89,13 @@ class AdvertisementMaterialForm(forms.ModelForm):
             ),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
+
+        if user is not None:
+            # Nie da się wybrać (ani podstawić w żądaniu) cudzego stoiska
+            from accounts.permissions import manageable_stands
+            self.fields['stand'].queryset = manageable_stands(user)
 
         if self.instance.pk is None or self.instance.expires_at is None:
             self.fields['never_expires'].initial = True
@@ -81,10 +108,18 @@ class AdvertisementMaterialForm(forms.ModelForm):
         # Plik może przyjść jako zwykły upload albo jako wynik wysyłki bezpośredniej — sprawdzamy w clean()
         self.fields['file'].required = False
 
+        # Film o znanej długości gra w całości — czasu wyświetlania nie ustawia się ręcznie
+        self.fields['duration'].required = False
+        if self.instance.pk and self.instance.has_auto_duration:
+            self.fields['duration'].disabled = True
+
     def clean(self):
         cleaned_data = super().clean()
         never_expires = cleaned_data.get('never_expires')
         expires_at = cleaned_data.get('expires_at')
+
+        if not cleaned_data.get('duration') and 'duration' not in self.errors:
+            cleaned_data['duration'] = self.instance.duration or 5
 
         if never_expires:
             cleaned_data['expires_at'] = None
@@ -94,7 +129,7 @@ class AdvertisementMaterialForm(forms.ModelForm):
         raw_upload = cleaned_data.get('cloudinary_upload')
         if raw_upload:
             try:
-                file_value, resource_type = verify_direct_upload(json.loads(raw_upload))
+                file_value, resource_type, meta = verify_direct_upload(json.loads(raw_upload))
             except json.JSONDecodeError:
                 self.add_error('file', 'Nieprawidłowe dane przesłanego pliku. Spróbuj ponownie.')
             except DirectUploadError as exc:
@@ -103,6 +138,12 @@ class AdvertisementMaterialForm(forms.ModelForm):
                 cleaned_data['file'] = file_value
                 # Typ materiału zawsze zgodny z faktycznym plikiem (inaczej odtwarzacz nie wyświetli go poprawnie)
                 cleaned_data['material_type'] = resource_type
+                # Pola spoza formularza ustawiamy bezpośrednio na obiekcie
+                self.instance.media_duration = meta['duration']
+                if meta['original_name']:
+                    self.instance.original_name = meta['original_name']
+                if meta['duration']:
+                    cleaned_data['duration'] = AdvertisementMaterial.seconds_for(meta['duration'])
         elif not cleaned_data.get('file') and 'file' not in self.errors:
             self.add_error('file', 'Wybierz plik do przesłania.')
 
@@ -171,70 +212,114 @@ class StandAnimationForm(forms.ModelForm):
                 self.fields['transition_animation'].disabled = True
 
 
-class EmissionScheduleForm(forms.ModelForm):
-    repeat_days_display = forms.MultipleChoiceField(
-        required=False,
+class ScheduleForm(forms.ModelForm):
+    materials = forms.ModelMultipleChoiceField(
+        queryset=AdvertisementMaterial.objects.none(),
         widget=forms.CheckboxSelectMultiple,
-        choices=EmissionSchedule.DAY_CHOICES,
-        label="Dni tygodnia"
-    )
-    
-    is_overnight = forms.BooleanField(
-        required=False, 
-        label="Emisja przez północ",
-        help_text="Zaznacz, jeśli harmonogram trwa przez północ (np. od 22:00 do 06:00)"
+        label="Materiały",
+        error_messages={'required': 'Wybierz co najmniej jeden materiał.'},
     )
 
     class Meta:
-        model = EmissionSchedule
-        fields = ['name', 'start_date', 'end_date', 'start_time', 'end_time',
-                  'repeat_type', 'priority', 'is_active']
+        model = Schedule
+        fields = ['name', 'mode', 'priority', 'valid_from', 'valid_to', 'is_enabled']
         widgets = {
-            'name': forms.TextInput(attrs={'class': 'form-control'}),
-            'start_date': forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}),
-            'end_date': forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}),
-            'start_time': forms.TimeInput(attrs={'class': 'form-control', 'type': 'time'}),
-            'end_time': forms.TimeInput(attrs={'class': 'form-control', 'type': 'time'}),
-            'repeat_type': forms.Select(attrs={'class': 'form-select'}),
-            'priority': forms.NumberInput(attrs={'class': 'form-control', 'min': '1', 'max': '10'}),
+            'name': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'np. Promocja weekendowa'}),
+            'mode': forms.RadioSelect,
+            'priority': forms.NumberInput(attrs={'class': 'form-control', 'min': 1, 'max': 10}),
+            'valid_from': forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}, format='%Y-%m-%d'),
+            'valid_to': forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}, format='%Y-%m-%d'),
+            'is_enabled': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, stand, **kwargs):
         super().__init__(*args, **kwargs)
-        
-        # Ustaw początkowe wartości dla dni tygodnia (jeśli jest to edycja)
-        if self.instance.pk and self.instance.repeat_days:
-            self.fields['repeat_days_display'].initial = [str(day) for day in self.instance.repeat_days]
-        
-        # Ustaw wartość dla is_overnight
-        if self.instance.pk and self.instance.start_time and self.instance.end_time:
-            self.fields['is_overnight'].initial = self.instance.start_time > self.instance.end_time
+        self.stand = stand
+        self.fields['materials'].queryset = stand.materials.all().order_by('order', 'id')
+        if self.instance.pk:
+            self.fields['materials'].initial = [m.pk for m in self.instance.ordered_materials()]
 
     def clean(self):
-        cleaned_data = super().clean()
-        repeat_type = cleaned_data.get('repeat_type')
-        repeat_days = self.cleaned_data.get('repeat_days_display')
-        start_date = cleaned_data.get('start_date')
-        end_date = cleaned_data.get('end_date')
-        start_time = cleaned_data.get('start_time')
-        end_time = cleaned_data.get('end_time')
-        is_overnight = cleaned_data.get('is_overnight')
-        
-        if repeat_type == 'weekly' and not repeat_days:
-            self.add_error('repeat_days_display', 'Wybierz co najmniej jeden dzień tygodnia')
+        cleaned = super().clean()
+        valid_from, valid_to = cleaned.get('valid_from'), cleaned.get('valid_to')
+        if valid_from and valid_to and valid_to < valid_from:
+            self.add_error('valid_to', 'Data końcowa nie może być wcześniejsza niż początkowa.')
+        return cleaned
 
-        if not is_overnight and start_time and end_time and start_time >= end_time:
-            self.add_error('end_time', 'Godzina zakończenia musi być późniejsza niż godzina rozpoczęcia')
-            
-        if repeat_days:
-            cleaned_data['repeat_days'] = [int(day) for day in repeat_days]
-        else:
-            cleaned_data['repeat_days'] = []
+    def ordered_material_ids(self):
+        """Kolejność materiałów = kolejność zaznaczonych pól w formularzu (lista jest przeciągalna)."""
+        chosen = {m.pk for m in self.cleaned_data['materials']}
+        ordered = []
+        for raw in self.data.getlist(self.add_prefix('materials')):
+            try:
+                pk = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if pk in chosen and pk not in ordered:
+                ordered.append(pk)
+        return ordered
 
-        return cleaned_data
-    
-    
-# Dodaj nową klasę formularza na końcu pliku
+    def save(self, commit=True):
+        schedule = super().save(commit=False)
+        schedule.stand = self.stand
+        if commit:
+            schedule.save()
+            self.save_materials()
+        return schedule
+
+    def save_materials(self):
+        ids = self.ordered_material_ids()
+        self.instance.material_links.exclude(material_id__in=ids).delete()
+        existing = {link.material_id: link for link in self.instance.material_links.all()}
+        for order, pk in enumerate(ids):
+            link = existing.get(pk)
+            if link is None:
+                self.instance.material_links.create(material_id=pk, order=order)
+            elif link.order != order:
+                link.order = order
+                link.save(update_fields=['order'])
+
+
+class ScheduleSlotForm(forms.ModelForm):
+    weekdays = forms.TypedMultipleChoiceField(
+        choices=list(enumerate(WEEKDAY_SHORT)),
+        coerce=int,
+        widget=forms.CheckboxSelectMultiple(attrs={'class': 'btn-check'}),
+        label="Dni tygodnia",
+        error_messages={'required': 'Wybierz co najmniej jeden dzień.'},
+    )
+
+    class Meta:
+        model = ScheduleSlot
+        fields = ['weekdays', 'start_time', 'end_time']
+        widgets = {
+            'start_time': forms.TimeInput(attrs={'class': 'form-control', 'type': 'time'}, format='%H:%M'),
+            'end_time': forms.TimeInput(attrs={'class': 'form-control', 'type': 'time'}, format='%H:%M'),
+        }
+
+    def clean_weekdays(self):
+        return sorted(set(self.cleaned_data['weekdays']))
+
+
+class BaseScheduleSlotFormSet(forms.BaseInlineFormSet):
+    def clean(self):
+        super().clean()
+        if any(self.errors):
+            return
+        alive = [f for f in self.forms if f.cleaned_data and not f.cleaned_data.get('DELETE')]
+        if not alive:
+            raise forms.ValidationError('Dodaj co najmniej jeden przedział czasu.')
+
+
+ScheduleSlotFormSet = forms.inlineformset_factory(
+    Schedule, ScheduleSlot,
+    form=ScheduleSlotForm,
+    formset=BaseScheduleSlotFormSet,
+    extra=0,
+    min_num=1,
+    validate_min=True,
+    can_delete=True,
+)
 
 class MaterialReportForm(forms.Form):
     REPORT_FORMAT_CHOICES = (
@@ -306,7 +391,8 @@ class MaterialReportForm(forms.Form):
         # Filter queryset based on user permissions
         if user:
             if user.is_superadmin():
-                pass  # Superadmin sees all
+                self.fields['department'].queryset = Department.objects.all()
+                self.fields['stand'].queryset = Stand.objects.all()
             elif user.is_store_admin() and user.managed_store:
                 self.fields['store'].queryset = Store.objects.filter(id=user.managed_store.id)
                 self.fields['department'].queryset = Department.objects.filter(store=user.managed_store)
@@ -315,3 +401,5 @@ class MaterialReportForm(forms.Form):
                 self.fields['store'].queryset = Store.objects.filter(departments__stands=user.managed_stand)
                 self.fields['department'].queryset = Department.objects.filter(stands=user.managed_stand)
                 self.fields['stand'].queryset = Stand.objects.filter(id=user.managed_stand.id)
+            else:
+                self.fields['store'].queryset = Store.objects.none()

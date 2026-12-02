@@ -1,182 +1,276 @@
 {% extends 'base.html' %}
 
-{% block title %}
-    {% if form.instance.id %}Edycja harmonogramu{% else %}Nowy harmonogram{% endif %}
+{% block title %}{% if object %}Edycja harmonogramu{% else %}Nowy harmonogram{% endif %} – {{ stand.name }}{% endblock %}
+
+{% block extra_css %}
+<style>
+    .mode-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .75rem; }
+    .mode-option { position: relative; display: block; cursor: pointer; margin: 0; }
+    .mode-option input { position: absolute; opacity: 0; pointer-events: none; }
+    .mode-card {
+        display: flex; gap: .75rem; height: 100%;
+        padding: .9rem 1rem; border-radius: var(--radius);
+        background: rgba(255, 255, 255, .55);
+        box-shadow: inset 0 0 0 1.5px rgba(15, 23, 42, .08);
+        transition: box-shadow .2s var(--ease), background-color .2s var(--ease);
+    }
+    .mode-card i { font-size: 1.1rem; color: var(--accent); margin-top: .15rem; }
+    .mode-card strong { display: block; color: var(--ink); }
+    .mode-card small { color: var(--ink-muted); }
+    .mode-option input:checked + .mode-card { background: rgba(var(--accent-rgb), .08); box-shadow: inset 0 0 0 2px rgba(var(--accent-rgb), .6); }
+    .mode-option input:focus-visible + .mode-card { box-shadow: inset 0 0 0 2px rgba(var(--accent-rgb), .6), 0 0 0 4px rgba(var(--accent-rgb), .15); }
+
+    .slot {
+        padding: .9rem 1rem; border-radius: var(--radius);
+        background: rgba(255, 255, 255, .5);
+        box-shadow: inset 0 0 0 1px var(--glass-divider);
+    }
+    .slot + .slot { margin-top: .75rem; }
+    .days { display: flex; flex-wrap: wrap; gap: .3rem; }
+    .days .btn { min-width: 2.6rem; padding: .3rem .5rem; font-weight: 600; }
+    .days .btn-check:checked + .btn { background: var(--accent); color: #fff; box-shadow: none; }
+    .presets .btn-link { padding: 0 .4rem 0 0; font-size: .78rem; }
+    .slot-hint { font-size: .78rem; color: var(--ink-muted); min-height: 1.1rem; }
+
+    .mat-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .4rem; }
+    .mat-item {
+        display: flex; align-items: center; gap: .75rem;
+        padding: .45rem .6rem; border-radius: 12px;
+        background: rgba(255, 255, 255, .5);
+        box-shadow: inset 0 0 0 1px var(--glass-divider);
+    }
+    .mat-item.is-on { background: rgba(var(--accent-rgb), .06); box-shadow: inset 0 0 0 1.5px rgba(var(--accent-rgb), .35); }
+    .mat-item .handle { cursor: grab; color: var(--ink-faint); padding: .2rem; }
+    .mat-item label { display: flex; align-items: center; gap: .75rem; margin: 0; flex: 1; cursor: pointer; min-width: 0; }
+    .mat-thumb {
+        flex: none; width: 64px; height: 40px; border-radius: 8px; overflow: hidden;
+        display: grid; place-items: center; background: rgba(15, 23, 42, .06); color: var(--ink-muted);
+    }
+    .mat-thumb img { width: 100%; height: 100%; object-fit: cover; }
+    .mat-placeholder { height: 52px; border-radius: 12px; background: rgba(var(--accent-rgb), .08); }
+    .errorlist { list-style: none; padding: 0; margin: .25rem 0 0; color: var(--danger); font-size: .85rem; }
+</style>
 {% endblock %}
 
 {% block content %}
 <div class="container">
     <div class="row">
-        <div class="col-lg-8 mx-auto">
-            <div class="card">
-                <div class="card-header">
-                    <h3 class="mb-0">
-                        {% if form.instance.id %}
-                            Edycja harmonogramu
-                        {% else %}
-                            Nowy harmonogram emisji
-                        {% endif %}
-                    </h3>
-                </div>
-                <div class="card-body">
-                    <form method="post">
-                        {% csrf_token %}
+        <div class="col-lg-9 col-xl-8 mx-auto">
+            <nav aria-label="breadcrumb">
+                <ol class="breadcrumb">
+                    <li class="breadcrumb-item"><a href="{% url 'stand-materials' pk=stand.id %}">{{ stand.name }}</a></li>
+                    <li class="breadcrumb-item"><a href="{% url 'schedule-calendar' stand_id=stand.id %}">Harmonogram</a></li>
+                    <li class="breadcrumb-item active">{% if object %}{{ object.name }}{% else %}Nowy{% endif %}</li>
+                </ol>
+            </nav>
+            <h2 class="mb-4">{% if object %}Edycja harmonogramu{% else %}Nowy harmonogram emisji{% endif %}</h2>
 
+            <form method="post" novalidate>
+                {% csrf_token %}
+                {% if form.non_field_errors or slot_formset.non_form_errors %}
+                    <div class="alert alert-danger">
+                        {{ form.non_field_errors }}
+                        {{ slot_formset.non_form_errors }}
+                    </div>
+                {% endif %}
+
+                <div class="card mb-4">
+                    <div class="card-body">
                         <div class="mb-3">
-                            <label for="{{ form.name.id_for_label }}" class="form-label">Nazwa harmonogramu</label>
+                            <label for="{{ form.name.id_for_label }}" class="form-label">{{ form.name.label }}</label>
                             {{ form.name }}
-                            {% if form.name.errors %}
-                                <div class="text-danger">{{ form.name.errors }}</div>
-                            {% endif %}
+                            {{ form.name.errors }}
                         </div>
 
-                        <div class="mb-3">
-                            <label class="form-label">Materiały do harmonogramu</label>
-                            {% for material in materials %}
-                            <div class="form-check">
-                                <input class="form-check-input" type="checkbox" name="materials" value="{{ material.id }}" id="material-{{ material.id }}" {% if material.id|stringformat:"s" in selected_material_ids %}checked{% endif %}>
-                                <label class="form-check-label" for="material-{{ material.id }}">
-                                    {{ material.get_material_type_display }} #{{ material.id }}
+                        <label class="form-label">{{ form.mode.label }}</label>
+                        <div class="mode-grid mb-3">
+                            {% for radio in form.mode %}
+                                <label class="mode-option">
+                                    {{ radio.tag }}
+                                    <span class="mode-card">
+                                        {% if radio.data.value == 'replace' %}
+                                            <i class="fas fa-expand"></i>
+                                            <span><strong>Przejmuje ekran</strong><small>W tych godzinach grają tylko materiały z tego harmonogramu.</small></span>
+                                        {% else %}
+                                            <i class="fas fa-plus"></i>
+                                            <span><strong>Dokłada do playlisty</strong><small>Materiały dołączają do zwykłej playlisty na czas harmonogramu.</small></span>
+                                        {% endif %}
+                                    </span>
                                 </label>
-                            </div>
-                            {% empty %}
-                            <p class="text-danger">Brak dostępnych materiałów.</p>
                             {% endfor %}
-                            {% if form.materials.errors %}
-                                <div class="text-danger">{{ form.materials.errors }}</div>
-                            {% endif %}
                         </div>
+                        {{ form.mode.errors }}
 
-                        <div class="row mb-3">
-                            <div class="col-md-6">
-                                <label for="{{ form.start_date.id_for_label }}" class="form-label">Data rozpoczęcia</label>
-                                {{ form.start_date }}
-                                {% if form.start_date.errors %}
-                                    <div class="text-danger">{{ form.start_date.errors }}</div>
-                                {% endif %}
+                        <div class="row g-3">
+                            <div class="col-sm-4">
+                                <label for="{{ form.priority.id_for_label }}" class="form-label">{{ form.priority.label }}</label>
+                                {{ form.priority }}
+                                {{ form.priority.errors }}
                             </div>
-                            <div class="col-md-6">
-                                <label for="{{ form.end_date.id_for_label }}" class="form-label">Data zakończenia</label>
-                                {{ form.end_date }}
-                                <small class="form-text text-muted">Opcjonalnie. Puste = bezterminowo</small>
-                                {% if form.end_date.errors %}
-                                    <div class="text-danger">{{ form.end_date.errors }}</div>
-                                {% endif %}
+                            <div class="col-sm-8 d-flex align-items-end">
+                                <small class="text-muted">{{ form.priority.help_text }}</small>
                             </div>
                         </div>
-
-                        <div class="row mb-3">
-                            <div class="col-md-6">
-                                <label for="{{ form.start_time.id_for_label }}" class="form-label">Czas rozpoczęcia</label>
-                                {{ form.start_time }}
-                                {% if form.start_time.errors %}
-                                    <div class="text-danger">{{ form.start_time.errors }}</div>
-                                {% endif %}
-                            </div>
-                            <div class="col-md-6">
-                                <label for="{{ form.end_time.id_for_label }}" class="form-label">Czas zakończenia</label>
-                                {{ form.end_time }}
-                                {% if form.end_time.errors %}
-                                    <div class="text-danger">{{ form.end_time.errors }}</div>
-                                {% endif %}
-                            </div>
-                        </div>
-
-                        <div class="mb-3 form-check">
-                            {{ form.is_overnight }}
-                            <label class="form-check-label" for="{{ form.is_overnight.id_for_label }}">
-                                {{ form.is_overnight.label }}
-                            </label>
-                            <small class="form-text text-muted d-block">
-                                {{ form.is_overnight.help_text }}
-                            </small>
-                            {% if form.is_overnight.errors %}
-                                <div class="text-danger">{{ form.is_overnight.errors }}</div>
-                            {% endif %}
-                        </div>
-
-                        <div class="mb-3">
-                            <label for="{{ form.repeat_type.id_for_label }}" class="form-label">Typ powtarzania</label>
-                            {{ form.repeat_type }}
-                            {% if form.repeat_type.errors %}
-                                <div class="text-danger">{{ form.repeat_type.errors }}</div>
-                            {% endif %}
-                        </div>
-
-                        <div class="mb-3" id="repeatDaysContainer" style="display: none;">
-                            <label class="form-label">Dni tygodnia</label>
-                            <div class="d-flex flex-wrap">
-                                {% for value, text in form.repeat_days_display.field.choices %}
-                                <div class="form-check me-3">
-                                    <input class="form-check-input" type="checkbox" value="{{ value }}"
-                                           name="{{ form.repeat_days_display.name }}"
-                                           id="{{ form.repeat_days_display.auto_id }}_{{ forloop.counter0 }}"
-                                           {% if value|stringformat:"s" in form.repeat_days_display.value|default_if_none:'' %}checked{% endif %}>
-                                    <label class="form-check-label" for="{{ form.repeat_days_display.auto_id }}_{{ forloop.counter0 }}">
-                                        {{ text }}
-                                    </label>
-                                </div>
-                                {% endfor %}
-                            </div>
-                            {% if form.repeat_days_display.errors %}
-                                <div class="text-danger">{{ form.repeat_days_display.errors }}</div>
-                            {% endif %}
-                        </div>
-
-                        <div class="mb-3">
-                            <label for="{{ form.priority.id_for_label }}" class="form-label">Priorytet (1-10)</label>
-                            {{ form.priority }}
-                            <small class="form-text text-muted">Wyższy priorytet (10) wypiera niższy (1) gdy materiały są zaplanowane na ten sam czas</small>
-                            {% if form.priority.errors %}
-                                <div class="text-danger">{{ form.priority.errors }}</div>
-                            {% endif %}
-                        </div>
-
-                        <div class="mb-3 form-check">
-                            {{ form.is_active }}
-                            <label class="form-check-label" for="{{ form.is_active.id_for_label }}">
-                                Aktywny
-                            </label>
-                            {% if form.is_active.errors %}
-                                <div class="text-danger">{{ form.is_active.errors }}</div>
-                            {% endif %}
-                        </div>
-
-                        <div class="d-flex justify-content-between mt-4">
-                            <a href="javascript:history.back()" class="btn btn-outline-secondary">
-                                Anuluj
-                            </a>
-                            <button type="submit" class="btn btn-primary">
-                                {% if form.instance.id %}Zapisz zmiany{% else %}Dodaj harmonogram{% endif %}
-                            </button>
-                        </div>
-                    </form>
+                    </div>
                 </div>
-            </div>
+
+                <div class="card mb-4">
+                    <div class="card-header"><h5 class="mb-0"><i class="far fa-clock me-2"></i>Kiedy</h5></div>
+                    <div class="card-body">
+                        {{ slot_formset.management_form }}
+                        <div id="slots">
+                            {% for f in slot_formset %}
+                                {% include 'advertisements/_schedule_slot.html' with f=f %}
+                            {% endfor %}
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-secondary mt-3" id="addSlot">
+                            <i class="fas fa-plus me-1"></i>Dodaj przedział godzin
+                        </button>
+
+                        <div class="row g-3 mt-2">
+                            <div class="col-sm-6">
+                                <label for="{{ form.valid_from.id_for_label }}" class="form-label">{{ form.valid_from.label }}</label>
+                                {{ form.valid_from }}
+                                <small class="text-muted">{{ form.valid_from.help_text }}</small>
+                                {{ form.valid_from.errors }}
+                            </div>
+                            <div class="col-sm-6">
+                                <label for="{{ form.valid_to.id_for_label }}" class="form-label">{{ form.valid_to.label }}</label>
+                                {{ form.valid_to }}
+                                <small class="text-muted">{{ form.valid_to.help_text }}</small>
+                                {{ form.valid_to.errors }}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card mb-4">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <h5 class="mb-0"><i class="fas fa-images me-2"></i>Materiały</h5>
+                        <small class="text-muted">Przeciągnij, aby ustalić kolejność</small>
+                    </div>
+                    <div class="card-body">
+                        {{ form.materials.errors }}
+                        {% if material_choices %}
+                            <ul class="mat-list" id="materials">
+                                {% for material, checked in material_choices %}
+                                    <li class="mat-item {% if checked %}is-on{% endif %}">
+                                        <span class="handle" aria-hidden="true"><i class="fas fa-grip-vertical"></i></span>
+                                        <label>
+                                            <input class="form-check-input m-0" type="checkbox" name="{{ form.materials.html_name }}" value="{{ material.id }}" {% if checked %}checked{% endif %}>
+                                            <span class="mat-thumb">
+                                                {% if material.thumbnail_url %}
+                                                    <img src="{{ material.thumbnail_url }}" alt="" loading="lazy">
+                                                {% else %}
+                                                    <i class="fas fa-film"></i>
+                                                {% endif %}
+                                            </span>
+                                            <span class="text-truncate">
+                                                <strong>{{ material.label }}</strong><br>
+                                                <small class="text-muted">{{ material.duration }} s{% if material.status != 'active' %} · <span class="text-danger">nieaktywny</span>{% endif %}</small>
+                                            </span>
+                                        </label>
+                                    </li>
+                                {% endfor %}
+                            </ul>
+                        {% else %}
+                            <p class="text-muted mb-0">To stoisko nie ma materiałów.</p>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <div class="form-check mb-4">
+                    {{ form.is_enabled }}
+                    <label class="form-check-label" for="{{ form.is_enabled.id_for_label }}">Harmonogram włączony</label>
+                </div>
+
+                <div class="d-flex justify-content-between">
+                    <a href="{% url 'schedule-calendar' stand_id=stand.id %}" class="btn btn-outline-secondary">Anuluj</a>
+                    <button type="submit" class="btn btn-primary">
+                        {% if object %}Zapisz zmiany{% else %}Dodaj harmonogram{% endif %}
+                    </button>
+                </div>
+            </form>
         </div>
     </div>
 </div>
+
+<template id="slotTemplate">
+    {% include 'advertisements/_schedule_slot.html' with f=slot_formset.empty_form %}
+</template>
 {% endblock %}
 
 {% block extra_js %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jqueryui/1.13.2/jquery-ui.min.js"></script>
 <script>
-    $(function() {
-        const repeatTypeSelect = $('#{{ form.repeat_type.id_for_label }}');
-        const repeatDaysContainer = $('#repeatDaysContainer');
+(() => {
+    const PRESETS = { all: [0, 1, 2, 3, 4, 5, 6], work: [0, 1, 2, 3, 4], weekend: [5, 6] };
+    const $slots = document.getElementById('slots');
+    const $total = document.getElementById('id_slots-TOTAL_FORMS');
 
-        function toggleRepeatDays() {
-            if (repeatTypeSelect.val() === 'weekly') {
-                repeatDaysContainer.show();
-            } else {
-                repeatDaysContainer.hide();
-            }
-        }
+    function hint(slot) {
+        const from = slot.querySelector('[name$="-start_time"]').value;
+        const to = slot.querySelector('[name$="-end_time"]').value;
+        const out = slot.querySelector('.slot-hint');
+        if (!from || !to) { out.textContent = ''; return; }
+        if (from === to) out.textContent = from === '00:00' ? 'Cała doba.' : `24 godziny: od ${from} do ${to} następnego dnia.`;
+        else if (to < from) out.textContent = `Przez północ: od ${from} do ${to} następnego dnia.`;
+        else out.textContent = '';
+    }
 
-        // Inicjalizacja
-        toggleRepeatDays();
+    function wire(slot) {
+        slot.querySelectorAll('[data-preset]').forEach(btn => btn.addEventListener('click', () => {
+            const days = PRESETS[btn.dataset.preset];
+            slot.querySelectorAll('.days input').forEach(cb => cb.checked = days.includes(Number(cb.value)));
+        }));
+        slot.querySelector('[data-fullday]').addEventListener('click', () => {
+            slot.querySelector('[name$="-start_time"]').value = '00:00';
+            slot.querySelector('[name$="-end_time"]').value = '00:00';
+            hint(slot);
+        });
+        slot.querySelectorAll('input[type="time"]').forEach(i => i.addEventListener('input', () => hint(slot)));
+        slot.querySelector('[data-remove]').addEventListener('click', () => {
+            const del = slot.querySelector('[name$="-DELETE"]');
+            if (del) { del.checked = true; slot.hidden = true; }
+            else slot.remove();
+            refreshRemoveButtons();
+        });
+        hint(slot);
+    }
 
-        // Nasłuchiwanie zmian
-        repeatTypeSelect.on('change', toggleRepeatDays);
+    function refreshRemoveButtons() {
+        const visible = [...$slots.querySelectorAll('.slot')].filter(s => !s.hidden);
+        visible.forEach(s => s.querySelector('[data-remove]').disabled = visible.length === 1);
+    }
+
+    $slots.querySelectorAll('.slot').forEach(slot => {
+        const del = slot.querySelector('[name$="-DELETE"]');
+        if (del && del.checked) slot.hidden = true;
+        wire(slot);
     });
+    refreshRemoveButtons();
+
+    document.getElementById('addSlot').addEventListener('click', () => {
+        const index = Number($total.value);
+        const html = document.getElementById('slotTemplate').innerHTML.replace(/__prefix__/g, index);
+        const wrap = document.createElement('div');
+        wrap.innerHTML = html.trim();
+        const slot = wrap.firstElementChild;
+        slot.querySelectorAll('.days input').forEach(cb => cb.checked = true);
+        slot.querySelector('[name$="-start_time"]').value = '08:00';
+        slot.querySelector('[name$="-end_time"]').value = '20:00';
+        $slots.appendChild(slot);
+        $total.value = index + 1;
+        wire(slot);
+        refreshRemoveButtons();
+    });
+
+    // Materiały: zaznaczanie + przeciąganie (kolejność pól = kolejność w harmonogramie)
+    document.querySelectorAll('#materials input[type="checkbox"]').forEach(cb =>
+        cb.addEventListener('change', () => cb.closest('.mat-item').classList.toggle('is-on', cb.checked)));
+    if (window.jQuery && jQuery.fn.sortable) {
+        jQuery('#materials').sortable({ handle: '.handle', placeholder: 'mat-placeholder', axis: 'y' });
+    }
+})();
 </script>
 {% endblock %}

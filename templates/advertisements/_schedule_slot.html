@@ -1,0 +1,36 @@
+<div class="slot">
+    {{ f.id }}{{ f.schedule }}
+    {% if f.DELETE %}<span class="d-none">{{ f.DELETE }}</span>{% endif %}
+    {% if f.non_field_errors %}<div class="text-danger small mb-2">{{ f.non_field_errors }}</div>{% endif %}
+    <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+        <div>
+            <div class="days" role="group" aria-label="Dni tygodnia">
+                {% for cb in f.weekdays %}
+                    {{ cb.tag }}<label class="btn btn-sm btn-outline-secondary" for="{{ cb.id_for_label }}">{{ cb.choice_label }}</label>
+                {% endfor %}
+            </div>
+            <div class="presets mt-1">
+                <button type="button" class="btn btn-link" data-preset="all">Codziennie</button>
+                <button type="button" class="btn btn-link" data-preset="work">Pn–Pt</button>
+                <button type="button" class="btn btn-link" data-preset="weekend">Weekend</button>
+            </div>
+            {{ f.weekdays.errors }}
+        </div>
+        <button type="button" class="btn btn-sm btn-outline-danger" data-remove aria-label="Usuń przedział"><i class="fas fa-times"></i></button>
+    </div>
+    <div class="row g-2 align-items-end">
+        <div class="col-5 col-sm-4">
+            <label class="form-label small mb-1" for="{{ f.start_time.id_for_label }}">Od</label>
+            {{ f.start_time }}
+        </div>
+        <div class="col-5 col-sm-4">
+            <label class="form-label small mb-1" for="{{ f.end_time.id_for_label }}">Do</label>
+            {{ f.end_time }}
+        </div>
+        <div class="col-12 col-sm-4">
+            <button type="button" class="btn btn-sm btn-link px-0" data-fullday>Cała doba</button>
+        </div>
+    </div>
+    {{ f.start_time.errors }}{{ f.end_time.errors }}
+    <div class="slot-hint mt-1"></div>
+</div>

@@ -349,7 +349,7 @@
                                     {% if form.instance.material_type == 'image' %}
                                         <img src="{{ form.instance.file_url }}" alt="Podgląd" style="max-height:280px; max-width:100%;">
                                     {% else %}
-                                        <video src="{{ form.instance.file_url }}" controls style="max-height:280px; max-width:100%;"></video>
+                                        <video src="{{ form.instance.file_url }}" poster="{{ form.instance.thumbnail_url }}" preload="none" controls style="max-height:280px; max-width:100%;"></video>
                                     {% endif %}
                                 </div>
                             </div>
@@ -364,10 +364,17 @@
                         </div>
 
                         <div class="mb-3">
-                            <label for="{{ form.duration.id_for_label }}" class="form-label">Czas wyświetlania (sekundy)</label>
+                            <label for="{{ form.duration.id_for_label }}" class="form-label">
+                                {% if form.instance.id %}Czas wyświetlania (sekundy){% else %}Czas wyświetlania obrazów (sekundy){% endif %}
+                            </label>
                             {{ form.duration }}
                             {% if not form.instance.id %}
+                                <div class="form-text"><i class="fas fa-film me-1"></i>Filmy grają w całości: czas ustawia się sam na podstawie długości filmu.</div>
                                 <div class="form-text">Ustawienia powyżej dotyczą wszystkich dodawanych plików. Każdy materiał możesz później edytować osobno.</div>
+                            {% elif form.instance.has_auto_duration %}
+                                <div class="form-text" id="durationHint"><i class="fas fa-film me-1"></i>Film gra w całości ({{ form.instance.media_duration_display }}). Czas ustawia się automatycznie.</div>
+                            {% else %}
+                                <div class="form-text" id="durationHint" hidden><i class="fas fa-film me-1"></i>Po zapisaniu czas ustawi się automatycznie na długość nowego filmu.</div>
                             {% endif %}
                             {% if form.duration.errors %}
                                 <div class="text-danger">{{ form.duration.errors }}</div>
@@ -523,7 +530,8 @@
             if (!result || !result.public_id || !result.signature) throw new Error('Nieoczekiwana odpowiedź serwera plików.');
             return {
                 public_id: result.public_id, version: result.version, signature: result.signature,
-                resource_type: result.resource_type, format: result.format, name: name
+                resource_type: result.resource_type, format: result.format, name: name,
+                duration: result.duration || null  // długość filmu (s) — czas wyświetlania ustawi się sam
             };
         }
 
@@ -572,6 +580,10 @@
             $('#filePreviewMeta').text((kind === 'video' ? 'Film' : 'Obraz') + ' · ' + U.formatSize(file.size));
             $box.addClass('is-visible');
             if (kind) materialTypeSelect.val(kind).trigger('change');
+            {% if not form.instance.has_auto_duration %}
+            const hint = document.getElementById('durationHint');
+            if (hint) hint.hidden = kind !== 'video';
+            {% endif %}
         }
 
         materialTypeSelect.on('change', updateFileHelp);
@@ -739,6 +751,14 @@
                     const v = document.createElement('video');
                     v.muted = true; v.playsInline = true; v.preload = 'metadata';
                     v.src = item.previewUrl + '#t=0.1';
+                    // Długość filmu od razu na liście — tyle będzie grał na ekranie
+                    v.addEventListener('loadedmetadata', function () {
+                        if (!isFinite(v.duration) || v.duration <= 0) return;
+                        const total = Math.round(v.duration);
+                        const label = Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
+                        const meta = li.querySelector('.file-meta > span');
+                        if (meta) meta.textContent += ' · ' + label;
+                    }, { once: true });
                     thumb.appendChild(v);
                     thumb.insertAdjacentHTML('beforeend', '<i class="fas fa-play"></i>');
                 }

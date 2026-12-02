@@ -1,0 +1,39 @@
+# Konfiguracja odtwarzacza Inter Ads — /etc/interads-player/config.toml
+# Po zmianie:  sudo systemctl restart interads-player
+
+[server]
+# Adres panelu (bez końcowego ukośnika)
+url = "https://zarzadzaniereklamami-production-e866.up.railway.app"
+# Token konta typu „Odtwarzacz” — widoczny w panelu po zalogowaniu na to konto
+token = "WKLEJ_TUTAJ_TOKEN"
+# Numer stoiska (ten sam co w adresie panelu: /advertisements/stand/<numer>/materials/)
+stand_id = 1
+
+[player]
+# Materiały na dysku (filmy 4K zajmują dużo miejsca — najlepiej dysk SSD na USB 3)
+cache_dir = "/var/lib/interads-player"
+# cover = wypełnij ekran (przycięcie, jak w odtwarzaczu w przeglądarce), contain = całość z czarnymi pasami
+fit = "cover"
+# Długość animacji przejścia w sekundach
+transition_duration = 0.8
+# Dźwięk z filmów
+audio = false
+# Dekodowanie sprzętowe filmów: auto (zalecane) | drm | drm-copy | v4l2m2m-copy | no
+hwdec = "auto"
+# API grafiki: auto (Linux = GLES) | gles | gl
+gl_api = "auto"
+
+[sync]
+# Zmiany w panelu są sprawdzane przy każdym przejściu karuzeli; to jest dodatkowe, zapasowe sprawdzanie (s)
+poll_interval = 60
+# Co ile sekund odtwarzacz zgłasza panelowi, że działa
+status_interval = 30
+
+[display]
+# Okno zamiast pełnego ekranu (tylko do testów na komputerze), np. "1280x720"
+windowed = ""
+# Loguj płynność każdego przejścia (liczba klatek, najdłuższa klatka)
+show_fps = false
+
+[log]
+level = "INFO"

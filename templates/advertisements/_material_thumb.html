@@ -1,0 +1,12 @@
+{# Lekka miniatura materiału (zamiast ładowania całego filmu); kliknięcie otwiera pełny plik. #}
+<a class="material-thumb-link" href="{{ material.file_url }}" target="_blank" rel="noopener" title="Otwórz pełny podgląd">
+    {% if material.thumbnail_url %}
+        <img src="{{ material.thumbnail_url }}" alt="{{ material.label }}" loading="lazy">
+    {% else %}
+        <span class="material-thumb-empty"><i class="fas {% if material.material_type == 'video' %}fa-film{% else %}fa-image{% endif %}"></i></span>
+    {% endif %}
+    {% if material.material_type == 'video' %}
+        <span class="material-thumb-play" aria-hidden="true"><i class="fas fa-play"></i></span>
+        {% if material.media_duration %}<span class="material-thumb-time">{{ material.media_duration_display }}</span>{% endif %}
+    {% endif %}
+</a>

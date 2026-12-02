@@ -1,5 +1,5 @@
 from django.db import models
-from django.core.validators import FileExtensionValidator
+from django.core.validators import FileExtensionValidator, MinValueValidator, MaxValueValidator
 from cloudinary.models import CloudinaryField
 from cloudinary.utils import cloudinary_url
 from .validators import CloudinaryFileExtensionValidator
@@ -8,6 +8,7 @@ from django.db.models.signals import post_delete
 from django.dispatch import receiver
 
 import logging
+import math
 import traceback
 from django.utils import timezone
 logger = logging.getLogger(__name__)
@@ -66,6 +67,20 @@ class Stand(models.Model):
 VIDEO_DELIVERY_TRANSFORMATION = {'width': 3840, 'height': 2160, 'crop': 'limit', 'video_codec': 'auto'}
 VIDEO_DELIVERY_FORMAT = 'mp4'
 
+# Wersja dla odtwarzacza Raspberry Pi 4B na ekranach 4K. Pi 4B dekoduje sprzętowo HEVC (H.265)
+# do 4K60, a H.264 tylko do 1080p — dlatego filmy 4K muszą być w HEVC. Obrazy jako JPEG
+# (AVIF/WebP z f_auto dekodowałby procesor), przezroczystość na czarnym tle.
+UHD_VIDEO_TRANSFORMATION = {'width': 3840, 'height': 2160, 'crop': 'limit',
+                            'video_codec': 'h265', 'quality': 'auto:good'}
+UHD_IMAGE_TRANSFORMATION = [{'width': 3840, 'height': 2160, 'crop': 'limit'},
+                            {'quality': 'auto:best', 'background': 'black'}]
+
+# Wersje filmów generowane w tle zaraz po wysyłce (odtwarzacz od razu trafia w gotowy plik)
+EAGER_VIDEO_VERSIONS = [
+    {**VIDEO_DELIVERY_TRANSFORMATION, 'format': VIDEO_DELIVERY_FORMAT},
+    {**UHD_VIDEO_TRANSFORMATION, 'format': 'mp4'},
+]
+
 
 def advertisement_file_path(instance, filename):
     # Generate a file path for the advertisement material
@@ -100,6 +115,10 @@ class AdvertisementMaterial(models.Model):
     order = models.PositiveIntegerField(default=0, verbose_name="Kolejność")
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='active', verbose_name="Status")
     duration = models.IntegerField(default=5, verbose_name="Czas wyświetlania (sekundy)")
+    # Rzeczywista długość filmu odczytana z Cloudinary. Gdy jest znana, film gra w całości
+    # (czas wyświetlania = długość filmu), bo odtwarzacz przełącza slajd po `duration` sekundach.
+    media_duration = models.FloatField(null=True, blank=True, verbose_name="Długość filmu (sekundy)")
+    original_name = models.CharField(max_length=255, blank=True, default='', verbose_name="Nazwa pliku")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
@@ -108,7 +127,32 @@ class AdvertisementMaterial(models.Model):
         verbose_name_plural = "Materiały reklamowe"
         ordering = ['order']
 
+    def __str__(self):
+        return self.label
+
+    @property
+    def label(self):
+        return self.original_name or f"{self.get_material_type_display()} #{self.pk}"
+
+    @property
+    def has_auto_duration(self):
+        return self.material_type == 'video' and bool(self.media_duration)
+
+    @staticmethod
+    def seconds_for(media_duration):
+        """Czas wyświetlania filmu: pełne sekundy, zaokrąglone w górę (film nie zostanie ucięty)."""
+        return max(1, math.ceil(media_duration - 0.05))
+
+    @property
+    def media_duration_display(self):
+        if not self.media_duration:
+            return ''
+        total = int(round(self.media_duration))
+        return f"{total // 60}:{total % 60:02d}"
+
     def save(self, *args, **kwargs):
+        if self.has_auto_duration:
+            self.duration = self.seconds_for(self.media_duration)
         # Nowy materiał trafia na koniec listy stoiska (wcześniej każdy dostawał order=0
         # i lądował w przypadkowym miejscu karuzeli).
         if self._state.adding and not self.order and self.stand_id:
@@ -150,6 +194,47 @@ class AdvertisementMaterial(models.Model):
             logger.error(f'Błąd generowania URL: {e}')
             return ''
         
+    @property
+    def uhd_url(self):
+        """Plik dla odtwarzacza Raspberry Pi (4K): film HEVC/mp4, obraz JPEG."""
+        try:
+            public_id = getattr(self.file, 'public_id', None) if self.file else None
+            if not public_id:
+                return ''
+            if self.material_type == 'video':
+                url, _ = cloudinary_url(public_id, resource_type='video', format='mp4', secure=True,
+                                        transformation=[UHD_VIDEO_TRANSFORMATION])
+            else:
+                url, _ = cloudinary_url(public_id, resource_type='image', format='jpg', secure=True,
+                                        transformation=UHD_IMAGE_TRANSFORMATION)
+            return url
+        except Exception as e:
+            logger.error(f'Błąd generowania URL 4K: {e}')
+            return ''
+
+    @property
+    def thumbnail_url(self):
+        """Lekka miniatura do list i kart (dla filmu: wybrana automatycznie klatka jako JPG)."""
+        try:
+            public_id = getattr(self.file, 'public_id', None) if self.file else None
+            if not public_id:
+                return ''
+            size = {'width': 640, 'height': 640, 'crop': 'limit'}
+            if self.material_type == 'video':
+                url, _ = cloudinary_url(
+                    public_id, resource_type='video', format='jpg', secure=True,
+                    transformation=[{'start_offset': 'auto'}, size, {'quality': 'auto'}],
+                )
+            else:
+                url, _ = cloudinary_url(
+                    public_id, resource_type='image', secure=True,
+                    transformation=[size, {'fetch_format': 'auto', 'quality': 'auto'}],
+                )
+            return url
+        except Exception as e:
+            logger.error(f'Błąd generowania miniatury: {e}')
+            return ''
+
     @property
     def is_expired(self):
         """Sprawdza czy materiał wygasł i ustawia status na nieaktywny"""
@@ -225,138 +310,178 @@ class PlayerStatus(models.Model):
         return f"Status odtwarzacza - {self.stand.name}"
     
     
-class EmissionSchedule(models.Model):
-    REPEAT_CHOICES = (
-        ('none', 'Bez powtarzania'),
-        ('daily', 'Codziennie'),
-        ('weekly', 'Co tydzień'),
-        ('monthly', 'Co miesiąc'),
-        ('custom', 'Niestandardowy'),
+# --------------------------------------------------------------------------
+# Harmonogramy emisji
+#
+# Harmonogram należy do stoiska i składa się z przedziałów czasu (ScheduleSlot):
+# „w te dni tygodnia, od godziny do godziny”. Przedział, w którym koniec jest
+# wcześniejszy niż początek, trwa przez północ; równe godziny oznaczają całą dobę.
+#
+# Harmonogram NIE zmienia statusu materiałów. O tym, co gra w danej chwili,
+# decyduje wyłącznie advertisements.scheduling.resolve_playlist().
+# --------------------------------------------------------------------------
+
+WEEKDAY_CHOICES = (
+    (0, 'Poniedziałek'),
+    (1, 'Wtorek'),
+    (2, 'Środa'),
+    (3, 'Czwartek'),
+    (4, 'Piątek'),
+    (5, 'Sobota'),
+    (6, 'Niedziela'),
+)
+WEEKDAY_SHORT = ('Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd')
+
+# Paleta dopasowana do motywu (czytelna z białym tekstem)
+SCHEDULE_COLORS = (
+    '#3d6488', '#3f7f6b', '#a0606a', '#66638f', '#a87a32',
+    '#4a7fa3', '#5f7f5a', '#8a6a8f', '#5b6672',
+)
+
+
+class Schedule(models.Model):
+    MODE_REPLACE = 'replace'
+    MODE_ADD = 'add'
+    MODE_CHOICES = (
+        (MODE_REPLACE, 'Przejmuje ekran'),
+        (MODE_ADD, 'Dokłada do playlisty'),
     )
 
-    DAY_CHOICES = (
-        (0, 'Poniedziałek'),
-        (1, 'Wtorek'),
-        (2, 'Środa'),
-        (3, 'Czwartek'),
-        (4, 'Piątek'),
-        (5, 'Sobota'),
-        (6, 'Niedziela'),
-    )
-
-    materials = models.ManyToManyField(
-        AdvertisementMaterial,
-        related_name='schedules',
-        verbose_name="Materiały"
-    )
+    stand = models.ForeignKey(Stand, on_delete=models.CASCADE, related_name='schedules', verbose_name="Stoisko")
     name = models.CharField(max_length=100, verbose_name="Nazwa harmonogramu")
-    start_date = models.DateField(verbose_name="Data rozpoczęcia")
-    end_date = models.DateField(null=True, blank=True, verbose_name="Data zakończenia")
-    start_time = models.TimeField(verbose_name="Czas rozpoczęcia")
-    end_time = models.TimeField(verbose_name="Czas zakończenia")
-    repeat_type = models.CharField(max_length=10, choices=REPEAT_CHOICES, default='none', verbose_name="Typ powtarzania")
-    repeat_days = models.JSONField(null=True, blank=True, verbose_name="Dni powtarzania")
-    priority = models.IntegerField(default=5, verbose_name="Priorytet")
-    is_active = models.BooleanField(default=True, verbose_name="Aktywny")
+    valid_from = models.DateField(null=True, blank=True, verbose_name="Obowiązuje od",
+                                  help_text="Puste = od teraz")
+    valid_to = models.DateField(null=True, blank=True, verbose_name="Obowiązuje do",
+                                help_text="Puste = bezterminowo (włącznie z tym dniem)")
+    mode = models.CharField(max_length=10, choices=MODE_CHOICES, default=MODE_REPLACE, verbose_name="Tryb")
+    priority = models.PositiveSmallIntegerField(
+        default=5, validators=[MinValueValidator(1), MaxValueValidator(10)], verbose_name="Priorytet",
+        help_text="1–10. Gdy kilka harmonogramów „przejmuje ekran” naraz, wygrywa wyższy priorytet.")
+    is_enabled = models.BooleanField(default=True, verbose_name="Włączony")
+    color = models.CharField(max_length=7, blank=True, verbose_name="Kolor")
+    materials = models.ManyToManyField(
+        AdvertisementMaterial, through='ScheduleMaterial', related_name='schedules', verbose_name="Materiały")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         verbose_name = "Harmonogram emisji"
         verbose_name_plural = "Harmonogramy emisji"
-        ordering = ['-priority', 'start_date', 'start_time']
+        ordering = ['-priority', 'name', 'id']
 
     def __str__(self):
-        return f"{self.name} ({self.start_date} - {self.end_date or 'brak końca'})"
+        return f"{self.name} ({self.stand.name})"
 
-    def has_ended(self, current_date=None, current_time=None):
-        """Sprawdza czy harmonogram się zakończył"""
-        now = timezone.now()
-        current_date = current_date or now.date()
-        current_time = current_time or now.time()
-        
-        # Harmonogramy bezterminowe (bez end_date) nigdy nie wygasają
-        if not self.end_date:
-            return False
-            
-        # Sprawdź, czy minęła data zakończenia
-        if self.end_date < current_date:
-            return True
-            
-        # Sprawdź, czy to ostatni dzień i minęła godzina zakończenia
-        if self.end_date == current_date and self.end_time < current_time:
-            return True
-            
-        return False    
-    
-    def is_scheduled_for_date(self, check_date):
-        """Sprawdza czy harmonogram jest aktywny w podanym dniu"""
-        # Sprawdź czy data jest w zakresie
-        if check_date < self.start_date:
-            return False
-        if self.end_date and check_date > self.end_date:
-            return False
-            
-        # Sprawdź typ powtarzania
-        if self.repeat_type == 'none':
-            # Dla jednorazowego wydarzenia - tylko w dniu rozpoczęcia
-            return check_date == self.start_date
-        elif self.repeat_type == 'daily':
-            # Codziennie
-            return True
-        elif self.repeat_type == 'weekly':
-            # Sprawdź czy dzień tygodnia jest w repeat_days
-            weekday = check_date.weekday()
-            return self.repeat_days and weekday in self.repeat_days
-        elif self.repeat_type == 'monthly':
-            # Ten sam dzień każdego miesiąca
-            try:
-                # Obsługa ostatniego dnia miesiąca
-                if self.start_date.day >= 28:  # Potencjalnie ostatni dzień miesiąca
-                    # Jeśli dzień rozpoczęcia to ostatni dzień miesiąca, sprawdź czy dziś też jest ostatni
-                    import calendar
-                    last_day = calendar.monthrange(check_date.year, check_date.month)[1]
-                    if self.start_date.day == calendar.monthrange(self.start_date.year, 
-                                                                self.start_date.month)[1]:
-                        return check_date.day == last_day
-                
-                # Standardowe sprawdzenie - ten sam dzień miesiąca
-                return check_date.day == self.start_date.day
-            except:
-                return False
-        elif self.repeat_type == 'custom':
-            # Implementacja dla niestandardowych powtórzeń (można rozszerzyć)
-            return False
-            
-        return False
+    def save(self, *args, **kwargs):
+        if not self.color:
+            used = Schedule.objects.filter(stand_id=self.stand_id).count() if self.stand_id else 0
+            self.color = SCHEDULE_COLORS[used % len(SCHEDULE_COLORS)]
+        super().save(*args, **kwargs)
 
-    def apply_schedule(self):
-        """Sprawdza czy harmonogram jest aktywny w bieżącym momencie"""
-        from django.utils import timezone
-        
-        # Użycie localtime do uzyskania czasu w strefie czasowej aplikacji
-        now = timezone.localtime(timezone.now())
-        today = now.date()
-        current_time = now.time()
-        
-        if not self.is_active:
-            # Jeśli harmonogram jest nieaktywny, zwróć False
+    def is_valid_on(self, day):
+        """Czy harmonogram obowiązuje w danym dniu kalendarzowym (zakres dat, włącznie)."""
+        if self.valid_from and day < self.valid_from:
             return False
-        
-        # Sprawdź, czy dzień jest zgodny z harmonogramem
-        is_active_day = self.is_scheduled_for_date(today)
-        if not is_active_day:
+        if self.valid_to and day > self.valid_to:
             return False
-        
-        # Sprawdź czas
-        # Obsługa harmonogramów nocnych (przez północ)
-        if self.start_time <= self.end_time:
-            # Normalny zakres godzin (np. 8:00-20:00)
-            is_active_time = self.start_time <= current_time <= self.end_time
-        else:
-            # Zakres przez północ (np. 22:00-6:00)
-            is_active_time = self.start_time <= current_time or current_time <= self.end_time
-        
-        return is_active_time
-    
-    
+        return True
+
+    def ordered_materials(self):
+        """Materiały w kolejności ustalonej w harmonogramie."""
+        return [link.material for link in self.material_links.all()]
+
+
+class ScheduleSlot(models.Model):
+    schedule = models.ForeignKey(Schedule, on_delete=models.CASCADE, related_name='slots')
+    weekdays = models.JSONField(default=list, verbose_name="Dni tygodnia",
+                                help_text="Lista 0–6 (0 = poniedziałek)")
+    start_time = models.TimeField(verbose_name="Od")
+    end_time = models.TimeField(verbose_name="Do")
+
+    class Meta:
+        verbose_name = "Przedział czasu"
+        verbose_name_plural = "Przedziały czasu"
+        ordering = ['start_time', 'id']
+
+    def __str__(self):
+        return f"{self.weekdays_display} {self.time_display}"
+
+    @property
+    def is_overnight(self):
+        return self.end_time < self.start_time
+
+    @property
+    def is_full_day(self):
+        return self.end_time == self.start_time
+
+    @property
+    def weekdays_display(self):
+        days = sorted(set(int(d) for d in self.weekdays or []))
+        if days == list(range(7)):
+            return 'Codziennie'
+        if days == list(range(5)):
+            return 'Pn–Pt'
+        if days == [5, 6]:
+            return 'Weekendy'
+        return ', '.join(WEEKDAY_SHORT[d] for d in days) or '—'
+
+    @property
+    def time_display(self):
+        if self.is_full_day and self.start_time.hour == 0 and self.start_time.minute == 0:
+            return 'cała doba'
+        text = f"{self.start_time:%H:%M}–{self.end_time:%H:%M}"
+        if self.is_overnight or self.is_full_day:
+            text += ' (następnego dnia)'
+        return text
+
+
+class ScheduleMaterial(models.Model):
+    schedule = models.ForeignKey(Schedule, on_delete=models.CASCADE, related_name='material_links')
+    material = models.ForeignKey(AdvertisementMaterial, on_delete=models.CASCADE, related_name='schedule_links')
+    order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['order', 'id']
+        unique_together = ('schedule', 'material')
+
+
+class ActivityLog(models.Model):
+    """Historia zmian: kto, kiedy i co zmienił w panelu."""
+    ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE, ACTION_REORDER = 'create', 'update', 'delete', 'reorder'
+    ACTION_CHOICES = (
+        (ACTION_CREATE, 'Dodano'),
+        (ACTION_UPDATE, 'Zmieniono'),
+        (ACTION_DELETE, 'Usunięto'),
+        (ACTION_REORDER, 'Zmieniono kolejność'),
+    )
+    OBJECT_CHOICES = (
+        ('material', 'Materiał'),
+        ('schedule', 'Harmonogram'),
+        ('stand', 'Stoisko'),
+        ('department', 'Dział'),
+        ('store', 'Sklep'),
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True, verbose_name="Data")
+    user = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True,
+                             related_name='activity', verbose_name="Użytkownik")
+    # Nazwa zapamiętana na wypadek usunięcia konta
+    user_name = models.CharField(max_length=150, blank=True, verbose_name="Nazwa użytkownika")
+    action = models.CharField(max_length=10, choices=ACTION_CHOICES, verbose_name="Akcja")
+    object_type = models.CharField(max_length=12, choices=OBJECT_CHOICES, verbose_name="Obiekt")
+    object_id = models.PositiveIntegerField(null=True, blank=True)
+    object_label = models.CharField(max_length=255, blank=True, verbose_name="Nazwa obiektu")
+    # Zakres widoczności wpisu (administrator sklepu widzi swój sklep, edytor swoje stoisko)
+    store = models.ForeignKey(Store, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    stand = models.ForeignKey(Stand, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    context_label = models.CharField(max_length=255, blank=True, verbose_name="Miejsce")
+    changes = models.JSONField(default=list, blank=True, verbose_name="Zmiany")
+    note = models.CharField(max_length=255, blank=True, verbose_name="Uwagi")
+
+    class Meta:
+        verbose_name = "Wpis historii zmian"
+        verbose_name_plural = "Historia zmian"
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f"{self.get_action_display()}: {self.get_object_type_display()} {self.object_label}"
