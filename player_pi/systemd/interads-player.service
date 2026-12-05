@@ -21,6 +21,10 @@ ExecStart=/opt/interads-player/venv/bin/python -m interads_player --config /etc/
 # Zawsze wstawaj po awarii; watchdog restartuje odtwarzacz, gdy pętla obrazu się zawiesi
 Restart=always
 RestartSec=3
+# Ctrl+Q na klawiaturze kończy odtwarzacz kodem 64: bez ponownego startu (aż do restartu Pi),
+# a na ekranie HDMI pojawia się konsola z logowaniem
+RestartPreventExitStatus=64
+ExecStopPost=+/bin/sh -c 'if [ "$$EXIT_STATUS" = 64 ]; then systemctl --no-block start getty@tty1.service; fi'
 WatchdogSec=60
 TimeoutStartSec=180
 TTYPath=/dev/tty1

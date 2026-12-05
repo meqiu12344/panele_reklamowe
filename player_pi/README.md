@@ -74,6 +74,14 @@ Szukaj w logu:
 - przy `show_fps = true`: `Przejście fade: 48 klatek, najdłuższa 18.0 ms` — przy 60 Hz klatka trwa ~16,7 ms;
   stałe wartości > 30 ms oznaczają, że warto przejść na 30 Hz (`sudo ./install.sh --refresh 30`).
 
+## Wyłączenie odtwarzacza
+
+- **Ctrl+Q** na klawiaturze podłączonej do Pi — odtwarzacz się wyłącza, a na ekranie pojawia się logowanie.
+  Po restarcie Pi odtwarzacz znowu startuje sam.
+- **Esc** albo **Q** — tylko ponowne uruchomienie odtwarzacza (wraca po ~3 s).
+- Przez SSH: `sudo systemctl stop interads-player` (do restartu) albo
+  `sudo systemctl disable --now interads-player` (na stałe; włączenie: `enable --now`).
+
 ## Konfiguracja
 
 Wszystkie opcje z opisami: [`config.example.toml`](config.example.toml). Każdą można też nadpisać zmienną

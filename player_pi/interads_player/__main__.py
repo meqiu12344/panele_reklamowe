@@ -63,7 +63,7 @@ def main(argv=None):
     finally:
         syncer.stop()
         reporter.stop()
-    return 0
+    return player.exit_code
 
 
 if __name__ == '__main__':

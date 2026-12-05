@@ -16,6 +16,9 @@ import time
 
 log = logging.getLogger(__name__)
 
+# Kod wyjścia po Ctrl+Q — w usłudze systemd: RestartPreventExitStatus=64 (bez ponownego startu)
+EXIT_STOPPED_BY_USER = 64
+
 
 # ---------------------------------------------------------------------------
 # systemd (watchdog: jeśli pętla się zawiesi, systemd zrestartuje odtwarzacz)
@@ -250,6 +253,7 @@ class Player:
         self.capture_count = 0
         self.errors = []
         self.running = True
+        self.exit_code = 0   # EXIT_STOPPED_BY_USER = wyłączony z klawiatury (systemd nie wznawia)
 
     # --- stan dla raportu do panelu ---
 
@@ -494,8 +498,13 @@ class Player:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 self.running = False
-            elif event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_q):
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_q and event.mod & pygame.KMOD_CTRL:
+                # Ctrl+Q — wyłączenie odtwarzacza do restartu Pi i powrót do ekranu logowania
+                log.info('Ctrl+Q — odtwarzacz wyłączony z klawiatury')
+                self.exit_code = EXIT_STOPPED_BY_USER
                 self.running = False
+            elif event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_q):
+                self.running = False   # systemd uruchomi odtwarzacz ponownie po 3 s
             elif event.type in (pygame.VIDEOEXPOSE, getattr(pygame, 'WINDOWEXPOSED', -1)):
                 self.redraw = True
 
